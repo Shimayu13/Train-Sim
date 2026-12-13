@@ -22,12 +22,36 @@ import Observation
     private var sent: ContinuousClock.Instant?
     private static let service = "_trainsim._tcp"
     nonisolated static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
-    public init() {}
+    private let viewport: Bool
+    private var buffer = WindowBuffer()
+    private var offset: Double?
+    private var bestRTT = Double.infinity
+    private var ping: Double?
+    private var sending = false
+    public init(viewport: Bool = false) { self.viewport = viewport }
+
+    public func display(at time: Double) -> WindowSample? {
+        guard viewport, phase == .driving else { return nil }
+        return buffer.display(at:time + (offset ?? 0))
+    }
+
+    public func publish(_ sample: WindowSample) {
+        guard viewport, host, phase == .driving, !sending, let connection = socket else { return }
+        buffer.append(sample)
+        sending = true
+        connection.send(content: sample.packet(Kind.window.rawValue), completion:.contentProcessed { [weak self,weak connection] error in
+            Task { @MainActor in
+                guard let self, let connection, self.socket === connection else { return }
+                self.sending = false
+                if error != nil { self.close("車窓送信エラー") }
+            }
+        })
+    }
 
     private func parameters() -> NWParameters {
         let tls = NWProtocolTLS.Options()
-        let key = Array(code.utf8).withUnsafeBytes { DispatchData(bytes:$0) }
-        let identity = Array("TrainSim-M2-v1".utf8).withUnsafeBytes { DispatchData(bytes:$0) }
+        let key = Array((viewport ? "window-"+code : code).utf8).withUnsafeBytes { DispatchData(bytes:$0) }
+        let identity = Array((viewport ? "TrainSim-Pad-v1" : "TrainSim-M2-v1").utf8).withUnsafeBytes { DispatchData(bytes:$0) }
         sec_protocol_options_add_pre_shared_key(tls.securityProtocolOptions,key as __DispatchData,identity as __DispatchData)
         sec_protocol_options_append_tls_ciphersuite(tls.securityProtocolOptions,tls_ciphersuite_t(rawValue:0x00A8)!)
         let tcp = NWProtocolTCP.Options()
@@ -135,22 +159,68 @@ import Observation
     }
 
     public func request(_ next: Int) {
-        guard !host, phase == .driving, !pending, (-8...5).contains(next), next != step else { return }
+        guard !viewport, !host, phase == .driving, !pending, (-8...5).contains(next), next != step else { return }
         sent = .now
         pending = true
         send(.command,next)
     }
 
-    private enum Kind: UInt8 { case ready, command, accepted, pulse, echo }
+    private enum Kind: UInt8 { case ready, command, accepted, pulse, echo, window }
     private func send(_ kind: Kind,_ value: Int = 0) {
+        if viewport {
+            let now = ProcessInfo.processInfo.systemUptime
+            if kind == .pulse && !host {
+                if ping != nil { return }
+                ping = now
+            }
+            let sample = WindowSample(time:now,meters:0,lateral:0,aspect:1,epoch:0)
+            socket?.send(content:sample.packet(kind.rawValue),completion:.idempotent)
+            return
+        }
         socket?.send(content:Data([kind.rawValue,UInt8(value+8)]),completion:.idempotent)
     }
 
+    private func receiveWindow(_ data: Data) {
+        guard let sample = WindowSample(packet:data), let kind = Kind(rawValue:data[0]) else { close(); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        switch (host,phase,kind) {
+        case (false,.waiting,.ready):
+            phase = .driving
+            send(.pulse)
+        case (false,.driving,.window):
+            if offset == nil { offset = sample.time - now }
+            buffer.append(sample)
+            return
+        case (_,.driving,.pulse):
+            send(.echo)
+            return
+        case (_,.driving,.echo):
+            if let start = ping {
+                let rtt = now-start
+                if rtt < bestRTT {
+                    bestRTT = rtt
+                    offset = sample.time - (start+now)/2
+                }
+                ping = nil
+            }
+        default: close("車窓通信エラー"); return
+        }
+        deadline = .now + .seconds(1)
+    }
+
     private func read(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength:2,maximumLength:2) { [weak self,weak connection] data,_,done,error in
+        let length = viewport ? 41 : 2
+        connection.receive(minimumIncompleteLength:length,maximumLength:length) { [weak self,weak connection] data,_,done,error in
             Task { @MainActor in
                 guard let self, let connection, self.socket === connection else { return }
-                guard !done, error == nil, let data, data.count == 2,
+                guard !done, error == nil, let data, data.count == length,
+                      ContinuousClock.now < self.deadline else { self.close("通信終了"); return }
+                if self.viewport {
+                    self.receiveWindow(data)
+                    if self.socket === connection { self.read(connection) }
+                    return
+                }
+                guard
                       let kind = Kind(rawValue:data.first!), data.last! <= 13,
                       ContinuousClock.now < self.deadline else { self.close("通信終了"); return }
                 let value = Int(data.last!) - 8
@@ -176,6 +246,11 @@ import Observation
     }
 
     public func close(_ reason: String = "") {
+        buffer = WindowBuffer()
+        bestRTT = .infinity
+        offset = nil
+        ping = nil
+        sending = false
         let lost = host && phase == .driving
         watchdog?.cancel()
         watchdog = nil

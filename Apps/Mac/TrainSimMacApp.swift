@@ -42,6 +42,12 @@ private struct Cab: View {
     @AppStorage("cabOffsetCM") private var offsetCM = 65.0
     @State private var formation = Formation.main
     @State private var link = CabLink()
+    @State private var pad = CabLink(viewport: true)
+    @State private var guide = false
+    @State private var windowAspect = 2.0
+    @State private var epoch = 0.0
+    @State private var lastSent = 0.0
+    @State private var displayMeters = 0.0
     @State private var run = PracticeRun()
     @State private var clock = FrameClock()
     @State private var lastTime: TimeInterval?
@@ -66,6 +72,9 @@ private struct Cab: View {
     }
 
     private func reset() {
+        epoch += 1
+        lastSent = 0
+        displayMeters = 0
         link.close()
         if let result = run.result { previous = resultText(result) }
         run = PracticeRun(profile: run.profile)
@@ -100,6 +109,34 @@ private struct Cab: View {
         for _ in 0..<ticks { run.advance() }
     }
 
+    private func syncWindow() {
+        guard pad.phase == .driving else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastSent >= 0.030 {
+            pad.publish(WindowSample(time:now, meters:run.position, lateral:offsetCM / -100,
+                                     aspect:windowAspect, epoch:epoch))
+            lastSent = now
+        }
+        displayMeters = pad.display(at:now)?.meters ?? run.position
+    }
+
+    @ViewBuilder private var padControls: some View {
+        switch pad.phase {
+        case .idle:
+            Button("iPad接続") { pad.listen() }
+                .disabled(!active || run.speed != 0 || run.step != 0 || (link.phase != .idle && link.phase != .driving))
+                .help(pad.message.isEmpty ? "停車中に拡張車窓を追加" : pad.message)
+        case .approval:
+            Button("iPad承認") { pad.approve(); lastSent = 0; focused = true }
+            Button("拒否") { pad.close() }
+        case .driving:
+            Button("iPad切断") { pad.close(); focused = true }
+            Button(guide ? "線を隠す" : "水平線") { guide.toggle(); focused = true }
+        default:
+            Button("iPad受付中止") { pad.close() }
+        }
+    }
+
     @ViewBuilder private var remote: some View {
         switch link.phase {
         case .idle:
@@ -117,7 +154,7 @@ private struct Cab: View {
                         lastTime = nil
                     }
                 }
-            }.disabled(!active || run.step != 0 || run.speed != 0)
+            }.disabled(!active || run.step != 0 || run.speed != 0 || (pad.phase != .idle && pad.phase != .driving))
             .help("停車中に切 N で受付を開始")
         case .searching, .connecting, .waiting:
             Text(link.phase == .searching ? "受付中" : "接続中")
@@ -169,7 +206,8 @@ private struct Cab: View {
         VStack(spacing: 0) {
             HStack {
                 Text("M2").bold().foregroundStyle(accent)
-                Text("直線運転  /  1,000 m").bold()
+                padControls
+                Text("直線運転  /  1,000 m").bold().lineLimit(1)
                 Spacer()
                 Menu {
                     ForEach([0, 45, 55, 65, 75, 85], id: \.self) { cm in
@@ -223,9 +261,20 @@ private struct Cab: View {
             GeometryReader { geo in
                 let height = min(geo.size.height * 0.43, geo.size.width * 310 / 1400)
                 VStack(spacing: 0) {
-                    TrackSurface(meters: run.position, lateral: offsetCM / -100, errorMessage: $errorMessage)
+                    TrackSurface(meters: pad.phase == .driving ? displayMeters : run.position, lateral: offsetCM / -100, errorMessage: $errorMessage)
                         .allowsHitTesting(false)
+                        .onGeometryChange(for: Double.self) { Double($0.size.width / max(1,$0.size.height)) } action: {
+                            windowAspect = $0
+                        }
                         .overlay { Windshield(profile: run.profile).allowsHitTesting(false) }
+                        .overlay {
+                            if guide && pad.phase == .driving {
+                                GeometryReader { size in
+                                    Rectangle().fill(.yellow.opacity(0.85)).frame(height:2)
+                                        .offset(y:size.size.height*0.56)
+                                }.allowsHitTesting(false)
+                            }
+                        }
                         .overlay { overlay }
                     Console(run: run, cars: formation.cars(run.profile))
                         .frame(height: height)
@@ -234,6 +283,8 @@ private struct Cab: View {
             .overlay {
                 if link.phase == .searching {
                     PairingCard(code: link.code)
+                } else if pad.phase == .searching {
+                    PairingCard(code: pad.code, viewport: true)
                 }
             }
             Divider()
@@ -248,6 +299,7 @@ private struct Cab: View {
             switch key.key {
             case .upArrow: select(run.step - 1)
             case .downArrow: select(run.step + 1)
+            case "h": if pad.phase == .driving { guide.toggle() }
             case "n": select(0)
             case "r": reset()
             case .space: if active { togglePause() }
@@ -257,9 +309,10 @@ private struct Cab: View {
         }
         .onReceive(timer) { _ in
             update()
+            syncWindow()
             if !active && link.phase != .idle { link.close() }
         }
-        .onDisappear { link.close() }
+        .onDisappear { link.close(); pad.close() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             if link.phase == .driving { link.close() }
             if active { pauseReason = "運転画面を離れたため一時停止" }
@@ -594,11 +647,12 @@ private struct Console: View {
 
 private struct PairingCard: View {
     let code: String
+    var viewport = false
     @State private var image: CGImage?
 
     var body: some View {
         VStack(spacing: 10) {
-            Text("iPhoneのマスコンで読み取り").font(.headline)
+            Text(viewport ? "iPadの拡張車窓で読み取り" : "iPhoneのマスコンで読み取り").font(.headline)
             if let image {
                 Image(decorative: image, scale: 1)
                     .interpolation(.none).resizable().frame(width: 216, height: 216)
@@ -610,7 +664,7 @@ private struct PairingCard: View {
         .padding(16).background(.black.opacity(0.95), in: RoundedRectangle(cornerRadius: 16))
         .task(id: code) {
             let qr = CIFilter.qrCodeGenerator()
-            qr.message = Data(PairingQR.encode(code).utf8)
+            qr.message = Data(PairingQR.encode(code, viewport: viewport).utf8)
             qr.correctionLevel = "M"
             if let output = qr.outputImage {
                 image = CIContext().createCGImage(output, from: output.extent)

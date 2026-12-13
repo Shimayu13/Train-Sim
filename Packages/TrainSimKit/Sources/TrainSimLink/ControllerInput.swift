@@ -1,7 +1,8 @@
 public enum PairingQR {
     private static let prefix = "TrainSim:M2:1:"
-    public static func encode(_ code: String) -> String { prefix + code }
-    public static func decode(_ text: String) -> String? {
+    public static func encode(_ code: String, viewport: Bool = false) -> String { (viewport ? "TrainSim:Pad:1:" : prefix) + code }
+    public static func decode(_ text: String, viewport: Bool = false) -> String? {
+        let prefix = viewport ? "TrainSim:Pad:1:" : Self.prefix
         guard text.hasPrefix(prefix) else { return nil }
         let key = String(text.dropFirst(prefix.count))
         guard key.count == 16, key.allSatisfy(CabLink.alphabet.contains) else { return nil }

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import TrainSimLink
+@testable import TrainSimLink
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["TRAINSIM_LAN_TEST"] == "1"))
 @MainActor func pairedCab() async throws {
@@ -62,4 +62,81 @@ import CoreImage.CIFilterBuiltins
     #expect(HandleInput.next(confirmed:5,target:-8) == 0)
     #expect(HandleInput.next(confirmed:-8,target:5) == 0)
     #expect(HandleInput.next(confirmed:0,target:5) == 5)
+}
+
+import TrainSimViewModel3D
+
+@Test func windowProjectionEdges() {
+    for right in [true,false] {
+        let sign: Float = right ? 1 : -1
+        for ratio: Float in [0.6,0.85,1.1] {
+            let map = WindowProjection(right:right,widthRatio:ratio,gapRatio:0,horizon:0.4,
+                                       mainAspect:2,padAspect:1.4).transform
+            #expect(abs(-sign*map.x+map.z-sign) < 0.00001)
+            #expect(abs(0.2*map.y+map.w+0.12) < 0.00001)
+            #expect(abs(map.y*1.4/map.x-2) < 0.00001)
+            let gap = WindowProjection(right:right,widthRatio:ratio,gapRatio:0.05,horizon:0.4,
+                                       mainAspect:2,padAspect:1.4).transform
+            #expect(abs(gap.z-map.z-sign*0.1) < 0.00001)
+        }
+    }
+}
+
+@Test func windowTiming() throws {
+    var buffer = WindowBuffer()
+    for i in 0...4 {
+        let sample = WindowSample(time:Double(i)/30,meters:Double(i),lateral:-0.65,aspect:2,epoch:0)
+        buffer.append(try #require(WindowSample(packet:sample.packet(5))))
+    }
+    let frame = try #require(buffer.display(at:4.5/30))
+    #expect(abs(frame.meters-2.5) < 0.0001)
+    #expect(buffer.display(at:0.25) == nil)
+    buffer.append(WindowSample(time:0.26,meters:0,lateral:-0.65,aspect:2,epoch:1))
+    #expect(buffer.display(at:0.26)?.meters == 0)
+    #expect(WindowSample(packet:Data([5])) == nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["TRAINSIM_LAN_TEST"] == "1"))
+@MainActor func threeDevices() async throws {
+    let host = CabLink(), phone = CabLink()
+    let display = CabLink(viewport:true), pad = CabLink(viewport:true)
+    defer { host.close(); phone.close(); display.close(); pad.close() }
+    host.listen()
+    host.apply = { $0 }
+    phone.join(host.code)
+    display.listen()
+    let qr = PairingQR.encode(display.code,viewport:true)
+    #expect(PairingQR.decode(qr) == nil)
+    #expect(PairingQR.decode(PairingQR.encode(host.code),viewport:true) == nil)
+    pad.join(try #require(PairingQR.decode(qr,viewport:true)))
+    func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<150 {
+            if condition() { return }
+            try await Task.sleep(for:.milliseconds(60))
+        }
+        try #require(condition())
+    }
+    try await wait { host.phase == .approval && display.phase == .approval }
+    host.approve()
+    display.approve()
+    try await wait { phone.phase == .driving && pad.phase == .driving }
+    pad.request(4)
+    #expect(!pad.pending)
+    phone.request(3)
+    var received = 0
+    for i in 0..<45 {
+        let now = ProcessInfo.processInfo.systemUptime
+        display.publish(WindowSample(time:now,meters:Double(i),lateral:-0.65,aspect:2,epoch:0))
+        try await Task.sleep(for:.milliseconds(33))
+        if let frame = pad.display(at:ProcessInfo.processInfo.systemUptime), frame.meters > 0 {
+            #expect(frame.lateral == -0.65)
+            received += 1
+        }
+    }
+    #expect(received > 30)
+    #expect(host.step == 3)
+    pad.close()
+    try await wait { display.phase == .idle }
+    phone.request(-1)
+    try await wait { phone.step == -1 && host.step == -1 }
 }

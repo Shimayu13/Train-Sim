@@ -20,3 +20,15 @@ public struct CabEye: Sendable {
         [lateralMeters, heightMeters, Float(frontMeters) - setbackMeters]
     }
 }
+
+/// Maps local normalized screen coordinates onto the Mac's projection plane.
+public struct WindowProjection: Equatable, Sendable {
+    public let transform: SIMD4<Float>
+    public init() { transform = [1,1,0,0] }
+    public init(right: Bool, widthRatio: Float, gapRatio: Float, horizon: Float,
+                mainAspect: Float, padAspect: Float) {
+        let sy = widthRatio * mainAspect / padAspect
+        let dx = (1 + widthRatio + 2*gapRatio) * (right ? 1 : -1)
+        transform = [widthRatio,sy,dx,-0.12 - sy*(1-2*horizon)]
+    }
+}

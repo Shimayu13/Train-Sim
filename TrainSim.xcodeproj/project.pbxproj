@@ -20,6 +20,7 @@
 		A0000000000000000000001A /* TrainSimSound in Frameworks */ = {isa = PBXBuildFile; productRef = A0000000000000000000000F /* TrainSimSound */; };
 		A00000000000000000000028 /* Apps/Pad/TrainSimPadApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000003 /* Apps/Pad/TrainSimPadApp.swift */; };
 		A00000000000000000000029 /* Apps/Shared/BuildLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000005 /* Apps/Shared/BuildLabel.swift */; };
+		A000000000000000000000AA /* Apps/Shared/QRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000AC /* Apps/Shared/QRScanner.swift */; };
 		A0000000000000000000002A /* Apps/Shared/Display.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000006 /* Apps/Shared/Display.swift */; };
 		A0000000000000000000002B /* Shaders/Calibration.metal in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000007 /* Shaders/Calibration.metal */; };
 		A0000000000000000000002C /* TrainSimCore in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000023 /* TrainSimCore */; };
@@ -29,6 +30,7 @@
 		A00000000000000000000030 /* TrainSimGraphics in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000027 /* TrainSimGraphics */; };
 		A0000000000000000000003B /* Apps/Phone/TrainSimPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000004 /* Apps/Phone/TrainSimPhoneApp.swift */; };
 		A0000000000000000000003C /* Apps/Shared/BuildLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000005 /* Apps/Shared/BuildLabel.swift */; };
+		A000000000000000000000AB /* Apps/Shared/QRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000AC /* Apps/Shared/QRScanner.swift */; };
 		A0000000000000000000003D /* TrainSimCore in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000039 /* TrainSimCore */; };
 		A0000000000000000000003E /* TrainSimLink in Frameworks */ = {isa = PBXBuildFile; productRef = A0000000000000000000003A /* TrainSimLink */; };
 /* End PBXBuildFile section */
@@ -39,6 +41,7 @@
 		A00000000000000000000003 /* Apps/Pad/TrainSimPadApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/Pad/TrainSimPadApp.swift; sourceTree = "<group>"; };
 		A00000000000000000000004 /* Apps/Phone/TrainSimPhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/Phone/TrainSimPhoneApp.swift; sourceTree = "<group>"; };
 		A00000000000000000000005 /* Apps/Shared/BuildLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/Shared/BuildLabel.swift; sourceTree = "<group>"; };
+		A000000000000000000000AC /* Apps/Shared/QRScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/Shared/QRScanner.swift; sourceTree = "<group>"; };
 		A00000000000000000000006 /* Apps/Shared/Display.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/Shared/Display.swift; sourceTree = "<group>"; };
 		A00000000000000000000007 /* Shaders/Calibration.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders/Calibration.metal; sourceTree = "<group>"; };
 		A00000000000000000000008 /* TrainSimMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TrainSimMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -103,6 +106,7 @@
 				A00000000000000000000003 /* Apps/Pad/TrainSimPadApp.swift */,
 				A00000000000000000000004 /* Apps/Phone/TrainSimPhoneApp.swift */,
 				A00000000000000000000005 /* Apps/Shared/BuildLabel.swift */,
+				A000000000000000000000AC /* Apps/Shared/QRScanner.swift */,
 				A00000000000000000000006 /* Apps/Shared/Display.swift */,
 			);
 			name = Apps;
@@ -268,6 +272,7 @@
 			files = (
 				A00000000000000000000028 /* Apps/Pad/TrainSimPadApp.swift in Sources */,
 				A00000000000000000000029 /* Apps/Shared/BuildLabel.swift in Sources */,
+				A000000000000000000000AA /* Apps/Shared/QRScanner.swift in Sources */,
 				A0000000000000000000002A /* Apps/Shared/Display.swift in Sources */,
 				A0000000000000000000002B /* Shaders/Calibration.metal in Sources */,
 			);
@@ -279,6 +284,7 @@
 			files = (
 				A0000000000000000000003B /* Apps/Phone/TrainSimPhoneApp.swift in Sources */,
 				A0000000000000000000003C /* Apps/Shared/BuildLabel.swift in Sources */,
+				A000000000000000000000AB /* Apps/Shared/QRScanner.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -314,6 +320,7 @@
 				DEVELOPMENT_TEAM = 88BKD3LY9D;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Macの拡張車窓用QRコードを読み取ります。";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = Shimayu.TrainSim.Pad;
@@ -334,6 +341,7 @@
 				DEVELOPMENT_TEAM = 88BKD3LY9D;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Macの拡張車窓用QRコードを読み取ります。";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				PRODUCT_BUNDLE_IDENTIFIER = Shimayu.TrainSim.Pad;
 				PRODUCT_NAME = "$(TARGET_NAME)";

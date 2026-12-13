@@ -1,4 +1,3 @@
-#if os(macOS)
 import MetalKit
 import TrainSimViewModel3D
 
@@ -65,11 +64,21 @@ public final class PracticeView: MTKView {
     private var queue: (any MTLCommandQueue)?
     private var buffer: (any MTLBuffer)?
     private var count = 0
+    public var projection = WindowProjection() {
+        didSet { if projection != oldValue { invalidateFrame() } }
+    }
+    private func invalidateFrame() {
+        #if os(macOS)
+        needsDisplay = true
+        #else
+        setNeedsDisplay()
+        #endif
+    }
     public var eye = CabEye() {
-        didSet { needsDisplay = true }
+        didSet { invalidateFrame() }
     }
     public var meters: Double = 0 {
-        didSet { if meters != oldValue { needsDisplay = true } }
+        didSet { if meters != oldValue { invalidateFrame() } }
     }
 
     public func prepare(target: Double) throws {
@@ -98,7 +107,7 @@ public final class PracticeView: MTKView {
         guard depth != nil, queue != nil, buffer != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         isPaused = true
         enableSetNeedsDisplay = true
-        needsDisplay = true
+        invalidateFrame()
     }
 
     public override func draw(_ rect: CGRect) {
@@ -106,10 +115,13 @@ public final class PracticeView: MTKView {
               let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
               let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setDepthStencilState(depth)
+        var mapping = projection.transform
+        encoder.setVertexBytes(&mapping, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.setRenderPipelineState(sky)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.setRenderPipelineState(track)
-        var camera = SIMD4(eye.position(frontMeters: meters), Float(drawableSize.width / max(1, drawableSize.height)))
+        let aspect = Float(drawableSize.width / max(1, drawableSize.height)) * mapping.y / mapping.x
+        var camera = SIMD4(eye.position(frontMeters: meters), aspect)
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(buffer, offset: 0, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 36, instanceCount: count)
@@ -118,4 +130,3 @@ public final class PracticeView: MTKView {
         command.commit()
     }
 }
-#endif

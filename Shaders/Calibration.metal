@@ -20,7 +20,8 @@ struct TrackVertex {
 
 vertex TrackVertex trackVertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                constant float4 &camera [[buffer(0)]],
-                               device const TrackBox *boxes [[buffer(1)]]) {
+                               device const TrackBox *boxes [[buffer(1)]],
+                               constant float4 &mapping [[buffer(2)]]) {
     constexpr float3 corners[] = {
         {-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},
         {-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}
@@ -34,7 +35,8 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]], uint instance [[instance_i
     float3 p = box.center.xyz + 0.5 * box.size.xyz * corners[indices[id]];
     p -= camera.xyz;
     float z = p.z;
-    return {float4(1.35*p.x, 1.35*camera.w*p.y - 0.12*z, 1.0002*z-0.10, z),
+    float2 front = float2(1.35*p.x, 1.35*camera.w*p.y - 0.12*z);
+    return {float4((front - mapping.zw*z)/mapping.xy, 1.0002*z-0.10, z),
             box.tint.xyz * light[id/6], z};
 }
 
@@ -44,9 +46,9 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]]) {
 }
 
 struct SkyVertex { float4 position [[position]]; float2 uv; };
-vertex SkyVertex skyVertex(uint id [[vertex_id]]) {
+vertex SkyVertex skyVertex(uint id [[vertex_id]], constant float4 &mapping [[buffer(2)]]) {
     constexpr float2 points[] = {{-1,-1},{3,-1},{-1,3}};
-    return {float4(points[id], 0.99999, 1), points[id]};
+    return {float4(points[id], 0.99999, 1), points[id]*mapping.xy + mapping.zw};
 }
 fragment float4 skyFragment(SkyVertex in [[stage_in]]) {
     float2 uv = in.uv;
