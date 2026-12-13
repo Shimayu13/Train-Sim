@@ -105,3 +105,17 @@ import Testing
     #expect(distance(.e235) < distance(.e233))
     #expect(distance(.e231) == distance(.e233))
 }
+
+@Test func cabPressureResponse() {
+    var run = PracticeRun()
+    run.select(-8)
+    for _ in 0..<120 { run.advance() }
+    #expect(run.cylinderKPa > 390 && run.cylinderKPa <= 400)
+    let low = run.reservoirKPa
+    #expect(low < 850 && low >= 700)
+    run.select(0)
+    for _ in 0..<180 { run.advance() }
+    #expect(run.cylinderKPa < 1)
+    #expect(run.reservoirKPa > low && run.reservoirKPa <= 850)
+    #expect(run.position == 0)
+}

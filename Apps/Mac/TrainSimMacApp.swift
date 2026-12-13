@@ -165,7 +165,7 @@ private struct Cab: View {
                 VStack(spacing: 0) {
                     TrackSurface(meters: run.position, lateral: offsetCM / -100, errorMessage: $errorMessage)
                         .allowsHitTesting(false)
-                        .overlay { Windshield().allowsHitTesting(false) }
+                        .overlay { Windshield(profile: run.profile).allowsHitTesting(false) }
                         .overlay { overlay }
                     Console(run: run)
                         .frame(height: height)
@@ -230,13 +230,32 @@ private struct Paint {
 }
 
 private struct Windshield: View {
+    let profile: TrainProfile
     var body: some View {
         Canvas { context, size in
             context.scaleBy(x:size.width/1400,y:size.height/500)
             let p = Paint(g:context)
-            p.shape([0,0,327,0,369,500,176,500,146,174,128,149,0,110],[0x687581,0x0b1017,0x151a21])
-            p.shape([174,72,321,88,364,500,210,500],[0x434851,0xbecbd3,0x657583])
-            p.shape([230,97,305,105,341,500,264,500],[0x747983,0xd7dce1,0x9faab7])
+            switch profile {
+            case .e231:
+                p.shape([0,0,289,0,317,500,120,500,111,135,0,111],[0x343d42,0x12181a])
+                p.shape([125,86,277,80,308,500,139,500],[0x777977,0xd4d2c8,0x858585])
+                p.shape([151,119,160,119,173,500,164,500],[0x444a50])
+                p.box(154,178,103,84,[0xc7c7be,0x767b80],4)
+                p.box(164,193,81,5,[0x41474a])
+            case .e233:
+                p.shape([0,0,327,0,369,500,176,500,146,174,128,149,0,110],[0x687581,0x0b1017,0x151a21])
+                p.shape([174,72,321,88,364,500,210,500],[0x434851,0xbecbd3,0x657583])
+                p.shape([230,97,305,105,341,500,264,500],[0x747983,0xd7dce1,0x9faab7])
+            case .e235:
+                var frame = Path()
+                frame.addLines([.zero,CGPoint(x:328,y:0),CGPoint(x:378,y:500),CGPoint(x:197,y:500),CGPoint(x:166,y:212)])
+                frame.addQuadCurve(to:CGPoint(x:105,y:144),control:CGPoint(x:163,y:156))
+                frame.addLine(to:CGPoint(x:0,y:120))
+                frame.closeSubpath()
+                p.fill(frame,[0x263036,0x090f16])
+                p.shape([190,82,318,75,371,500,230,500],[0x525f69,0xb0c2cc,0x647a86])
+                p.shape([246,105,304,98,352,500,281,500],[0x9ca9af,0xe0e6ea,0xa0acb4])
+            }
             p.shape([0,0,1400,0,1400,112,1280,97,325,88,0,38],[0x545960,0xb3bdc5,0x363f4a])
             p.shape([0,29,271,105,275,142,0,75],[0xa5a9af,0x484f56])
             let trim = [0x22262b,0x757983,0x393e46,0x151920]
@@ -311,66 +330,136 @@ private struct Console: View {
         p.box(1019,76,24,7,metal)
     }
 
-    private func dial(_ p: Paint, x: Double, y: Double, r: Double, fraction: Double, title: String) {
-        let dark = run.profile == .e231
-        let ink = dark ? 0xf1efdc : 0x102f32
-        p.disc(x,y,r+3,dark ? metal : [0x0b1523])
-        p.disc(x,y,r,dark ? [0x0a1013,0x242b2f] : [0x83ddbb,0xc6ffe0])
-        for i in 0...28 {
-            let a = (135+Double(i)*270/28)*Double.pi/180
-            let major = i%4 == 0
-            let t = r*(major ? 0.84 : 0.92)
-            var line = Path()
-            line.move(to:CGPoint(x:x+t*cos(a),y:y+t*sin(a)))
-            line.addLine(to:CGPoint(x:x+r*cos(a),y:y+r*sin(a)))
-            p.g.stroke(line,with:.color(p.color(ink)),lineWidth:major ? 1.8 : 0.8)
-            if major && r > 40 {
-                p.label(String(i*5),x+r*0.69*cos(a),y+r*0.69*sin(a),10,ink)
+    private func gauge(_ p: Paint, _ x: Double, _ y: Double, _ r: Double,
+                       _ fraction: Double, _ marks: [String], _ unit: String) {
+        let speed = unit == "km/h"
+        let start = speed ? 145.0 : 150.0
+        let sweep = speed ? 250.0 : 210.0
+        func point(_ f: Double, _ radius: Double) -> CGPoint {
+            let a = (start+sweep*f)*Double.pi/180
+            return CGPoint(x:x+radius*cos(a),y:y+radius*sin(a))
+        }
+        var face = Path()
+        face.move(to:CGPoint(x:x,y:y))
+        face.addArc(center:CGPoint(x:x,y:y),radius:r,startAngle:.degrees(start),
+                    endAngle:.degrees(start+sweep),clockwise:false)
+        face.closeSubpath()
+        p.fill(face,[0x070c0d,0x1a201d])
+        let divisions = speed ? 20 : 5
+        let count = (marks.count-1)*divisions
+        var ticks = Path()
+        for i in 0...count {
+            let f = Double(i)/Double(count)
+            let major = i%divisions == 0
+            ticks.move(to:point(f,r))
+            ticks.addLine(to:point(f,r+(major ? 4 : i%5 == 0 ? 2.5 : 1.4)))
+            if major {
+                let pos = point(f,r*0.76)
+                p.label(marks[i/divisions],pos.x,pos.y,speed ? 8 : 6)
             }
         }
-        let a = (135+min(1,max(0,fraction))*270)*Double.pi/180
-        p.label(title,x,y+r*0.46,r > 40 ? 11 : 8,ink)
-        p.shape([x-3*sin(a),y+3*cos(a),x+r*0.92*cos(a),y+r*0.92*sin(a),x+3*sin(a),y-3*cos(a)],[ink])
-        p.disc(x,y,3.5,[ink])
+        p.g.stroke(ticks,with:.color(.white),lineWidth:0.65)
+        let end = point(min(1,max(0,fraction)),r)
+        var needle = Path()
+        needle.move(to:CGPoint(x:x,y:y))
+        needle.addLine(to:end)
+        p.g.stroke(needle,with:.color(.white),lineWidth:speed ? 2.6 : 1.5)
+        p.disc(x,y,speed ? 3 : 2,[0xf5f5ef])
+        if !speed { p.label(unit,x+9,y+9,8) }
     }
 
     private func cluster(_ p: Paint) {
         p.shape([207,15,471,15,458,202,156,202],[0x040608,0x131922,0x63717a])
-        p.box(205,24,249,171,[0x020508,0x151c26],5)
-        p.box(213,32,233,155,[0x17283c,0x35435a])
-        dial(p,x:246,y:62,r:23,fraction:Double(max(0,run.step))/5,title:"力行")
-        dial(p,x:304,y:62,r:23,fraction:Double(max(0,-run.step))/8,title:"制動")
-        let speed = run.speed*3.6
-        dial(p,x:386,y:129,r:51,fraction:speed/140,title:"km/h")
-        p.box(338,39,48,30,[run.step < 0 ? 0xba4526 : 0x22574d])
-        p.label(run.notch.label,362,54,23)
-        for i in 0..<5 {
-            p.box(391+Double(i)*10,39,8,30,[i < run.step ? 0xa7e96b : 0x10192a])
+        p.box(202,20,255,180,[0x020508,0x151c26],5)
+        p.box(209,27,241,166,[0x303e49])
+        gauge(p,234,56,17,110/150,["0","50","100","150"],"V")
+        gauge(p,284,56,17,0.75,["0",".5","1","1.5","2"],"kV")
+        p.box(311,27,139,55,[0x344359,0x253346],3)
+        let lamps = ["電源","力行","制動","停止","定速","故障"]
+        let lit = [true,run.step>0,run.step<0,run.speed==0,false,false]
+        for i in lamps.indices {
+            let x = 315+Double(i)*22
+            p.box(x,31,19,30,[lit[i] ? 0xacf19f : 0x151e29],2)
+            p.label(lamps[i].map(String.init).joined(separator:"\n"),x+9.5,46,9,lit[i] ? 0x162521 : 0xc4cbd4)
         }
+        p.label(run.notch.label,335,71,14,0xffdb95)
+        p.label(String(format:"%+.2f m/s²",run.acceleration),399,71,10)
         for i in 1...8 {
-            p.box(224,179-Double(i)*10,34,8,[i <= -run.step ? 0xff864d : 0x172131])
+            p.box(214,184-Double(i)*12,14,9,[i <= -run.step ? 0xf39754 : 0x121918])
         }
-        p.label("B",241,177,10)
-        p.label(String(Int(speed.rounded())),295,130,36,0xc2ffe1)
-        p.label("km/h",294,159,13)
+        // Display-only estimates, independent of the traction integrator.
+        let bc = run.cylinderKPa
+        let mr = run.reservoirKPa
+        if run.profile == .e235 {
+            p.label("BC / MR   kPa",277,84,10)
+            p.disc(277,134,41,[0x111819])
+            for (radius,value,ink) in [(36.0,mr,0xff8169),(27.0,bc,0xebf6ff)] {
+                for (f,c) in [(1.0,0x42505b),(value/1000,ink)] {
+                    var arc = Path()
+                    arc.addArc(center:CGPoint(x:277,y:134),radius:radius,startAngle:.degrees(130),
+                               endAngle:.degrees(130+280*f),clockwise:false)
+                    p.g.stroke(arc,with:.color(p.color(c)),lineWidth:6)
+                }
+            }
+            p.label(String(format:"%.0f",bc),277,127,15)
+            p.label(String(format:"%.0f",mr),277,143,14,0xff8169)
+            p.label("kPa",277,165,9)
+        } else {
+            for (x,name,low,high,value,ink) in [(235.0,"BC",0,800,bc,0xf9faf5),(282.0,"MR",700,1000,mr,0xff805d)] {
+                p.label(name+" kPa",x+18,82,9)
+                p.box(x,92,15,91,[0x0c1111,0x202620])
+                let n = low == 0 ? 4 : 3
+                for i in 0...n*5 {
+                    let y = 183-91*Double(i)/Double(n*5)
+                    p.box(x+15,y,i%5 == 0 ? 6 : 3,1,[0xffffff])
+                    if i%5 == 0 { p.label(String(low+(high-low)*i/(5*n)),x+32,y,8) }
+                }
+                let y = 183-91*(value-Double(low))/Double(high-low)
+                p.shape([x,y-2,x+13,y-2,x+17,y,x+13,y+2,x,y+2],[ink])
+            }
+        }
+        let speed = run.speed*3.6
+        gauge(p,388,135,47,speed/140,["0","20","40","60","80","100","120","140"],"km/h")
+        p.label(String(Int(speed.rounded())),386,177,27)
+        p.label("km/h",429,182,10)
     }
 
     private func monitors(_ p: Paint) {
-        p.box(582,24,254,170,[0x05080b,0x1b2127,0x090e14],5)
-        p.box(594,36,230,146,[0x182641,0x435878])
-        p.label(run.profile == .e235 ? "INTEROS" : "TIMS",634,49,15)
-        p.label(String(format:"経過 %02d:%02d",run.tick/3600,run.tick/60%60),767,49,14)
-        p.box(598,61,222,64,[0x566d90,0x344865])
-        p.label(run.remaining < 0 ? "目標超過" : "停止目標まで",709,74,14)
-        p.label(String(format:"%.1f m",abs(run.remaining)),709,102,29,run.remaining < 0 ? 0xffb268 : 0xffffff)
-        p.box(598,125,222,4,[0x142338])
-        p.box(598,125,222*min(1,max(0,run.position/PracticeRun.target)),4,[0x9ee6cc])
-        p.label(String(format:"%+.2f m/s²",run.acceleration),665,143,16)
-        p.label(run.notch.label,787,144,21)
-        for (i,s) in ["試験線","左ホーム","±25 m"].enumerated() {
-            let x = 598+Double(i)*75
-            p.box(x,157,72,21,[0x657da1,0x293c58])
-            p.label(s,x+36,167,12)
+        p.box(579,19,260,182,[0x05080b,0x1b2127,0x090e14],5)
+        p.box(586,26,246,168,[0x535153])
+        p.label(run.profile == .e235 ? "INTEROS" : "TIMS",617,37,11,0xaee3a4)
+        p.label(String(format:"%02d:%02d:%02d",run.tick/216000,run.tick/3600%60,run.tick/60%60),702,37,12)
+        p.label(String(format:"%.0f km/h",run.speed*3.6),791,37,11)
+        p.box(587,48,244,20,[0x686f79])
+        p.label("運転情報",616,58,11,0xb0ebe8)
+        p.label("試験線",683,58,10)
+        p.label(String(format:"%.3f km",run.position/1000),782,58,11)
+        p.box(587,68,244,58,[0x818d9e])
+        p.label("停止目標",617,79,10)
+        p.label("起点",808,79,10)
+        p.box(606,94,202,2,[0x659761])
+        let x = 808-202*min(1,max(0,run.position/PracticeRun.target))
+        p.shape([x-6,95,x,90,x+5,90,x+5,100,x,100],[0x9ce6ff])
+        p.label(run.remaining < 0 ? "超過" : "残距離",622,114,11)
+        p.label(String(format:"%.1f m",abs(run.remaining)),711,113,19)
+        p.label("左ホーム",800,114,10)
+        p.box(587,126,244,42,[0x62686d])
+        p.label("ドア",602,136,9)
+        p.label("←",602,153,12)
+        let count = run.profile == .e235 ? 11 : 10
+        let w = 208.0/Double(count)
+        for i in 0..<count {
+            let left = 618+Double(i)*w
+            p.label("閉",left+w/2,136,9)
+            p.box(left,144,w-1,15,[0xe1eced])
+            p.box(left+1,145,w-3,13,[i == 0 ? 0x9cdaea : 0x535357])
+            p.label(String(i+1),left+w/2,151,10,i == 0 ? 0x283336 : 0xffffff)
+            for dx in [3.0,w-4] { p.disc(left+dx,161,1.5,[0xe5eeee]) }
+        }
+        for (i,title) in ["運転士","運転情報","列車種別","設定"].enumerated() {
+            let left = 590+Double(i)*60
+            p.box(left,170,57,21,[0xabc2d5,0x627a91,0x2a4054],3)
+            p.label(title,left+28,180,10,i == 1 ? 0xbcffac : 0xffffff)
         }
 
         p.shape([1080,25,1374,44,1398,210,1068,201],[0x05070a,0x202930,0x080b0e])

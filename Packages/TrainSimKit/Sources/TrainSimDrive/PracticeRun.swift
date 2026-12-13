@@ -38,6 +38,17 @@ public struct PracticeRun: Sendable {
     public private(set) var result: Result?
     public private(set) var stoppedTicks = 0
     public private(set) var inputs: [RunSample] = []
+    // Illustrative instrument response only. No feedback into longitudinal dynamics.
+    public private(set) var cylinderKPa = 0.0
+    public private(set) var reservoirKPa = 850.0
+
+    private mutating func updateGauges() {
+        let target = Double(max(0, -step)) * 50
+        let change = (target - cylinderKPa) * (1 - exp(-Self.dt / 0.45))
+        cylinderKPa += change
+        reservoirKPa = max(700, min(850, reservoirKPa - max(0, change)*0.09 + 3*Self.dt))
+    }
+
     private var effort = 0.0
 
     public let profile: TrainProfile
@@ -74,6 +85,7 @@ public struct PracticeRun: Sendable {
 
     public mutating func advance(gradePermille: Double = 0) {
         guard result == nil else { return }
+        updateGauges()
         // Published rates describe net changes on level track. Do not subtract
         // running resistance twice. Neutral still coasts against resistance.
         let resistance = 0.014 + 0.00017 * speed * speed
