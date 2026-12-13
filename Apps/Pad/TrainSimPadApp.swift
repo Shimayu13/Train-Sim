@@ -30,13 +30,16 @@ private struct ExtensionWindow: View {
                 GeometryReader { geo in
                     let aspect = geo.size.width / max(1,geo.size.height)
                     TimelineView(.animation(minimumInterval: 1.0/60)) { _ in
-                        if let frame = link.display(at: ProcessInfo.processInfo.systemUptime) {
-                            SideSurface(frame:frame, projection:WindowProjection(
-                                right:right, widthRatio:Float(padWidth/mainWidth), gapRatio:Float(gap/mainWidth),
-                                horizon:Float(horizon), mainAspect:Float(frame.aspect), padAspect:Float(aspect)),
-                                error:$error)
-                        } else {
-                            ProgressView("車窓を同期中").frame(maxWidth:.infinity,maxHeight:.infinity)
+                        let frame = link.display(at: ProcessInfo.processInfo.systemUptime)
+                        // Keep the same Metal layer and its last pose across packet gaps.
+                        SideSurface(frame:frame, projection:WindowProjection(
+                            right:right, widthRatio:Float(padWidth/mainWidth), gapRatio:Float(gap/mainWidth),
+                            horizon:Float(horizon), mainAspect:Float(frame?.aspect ?? 2), padAspect:Float(aspect)),
+                            error:$error)
+                        .overlay(alignment:.top) {
+                            if frame == nil {
+                                Text("車窓を同期中").padding(10).background(.ultraThinMaterial,in:Capsule()).padding()
+                            }
                         }
                     }.frame(width:geo.size.width,height:geo.size.height)
                     if settings {
@@ -133,7 +136,7 @@ private struct ExtensionWindow: View {
 }
 
 private struct SideSurface: UIViewRepresentable {
-    let frame: WindowSample
+    let frame: WindowSample?
     let projection: WindowProjection
     @Binding var error: String
 
@@ -145,7 +148,9 @@ private struct SideSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PracticeView, context: Context) {
+        guard let frame else { return }
         view.projection = projection
+        if view.isPaused { view.isPaused = false }
         if view.eye.lateralMeters != Float(frame.lateral) { view.eye = CabEye(lateralMeters:Float(frame.lateral)) }
         view.meters = frame.meters
     }

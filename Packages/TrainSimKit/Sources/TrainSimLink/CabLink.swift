@@ -11,6 +11,9 @@ import Observation
     public private(set) var step = 0
     public private(set) var pending = false
     public private(set) var receipts = 0
+    public private(set) var inputHeld = false
+    public private(set) var handleRevision = 0
+    private var barriers = 0
     public var apply: ((Int) -> Int?)?
     public var onLoss: (() -> Void)?
     private var host = false
@@ -158,14 +161,24 @@ import Observation
         send(.ready)
     }
 
+    /// TCP orders the phone's acknowledgement after every command from the old run.
+    /// Discard those commands until all outstanding state changes are acknowledged.
+    public func synchronizeHandle(step: Int, held: Bool) {
+        guard host, !viewport, phase == .driving, (-8...5).contains(step) else { return }
+        self.step = step
+        inputHeld = held
+        barriers += 1
+        send(held ? .hold : .resume,step)
+    }
+
     public func request(_ next: Int) {
-        guard !viewport, !host, phase == .driving, !pending, (-8...5).contains(next), next != step else { return }
+        guard !viewport, !host, phase == .driving, !inputHeld, !pending, (-8...5).contains(next), next != step else { return }
         sent = .now
         pending = true
         send(.command,next)
     }
 
-    private enum Kind: UInt8 { case ready, command, accepted, pulse, echo, window }
+    private enum Kind: UInt8 { case ready, command, accepted, pulse, echo, window, hold, resume, synchronized }
     private func send(_ kind: Kind,_ value: Int = 0) {
         if viewport {
             let now = ProcessInfo.processInfo.systemUptime
@@ -228,6 +241,17 @@ import Observation
                 case (false,.waiting,.ready): self.phase = .driving
                 case (_, .driving,.pulse): self.send(.echo)
                 case (_, .driving,.echo): break
+                case (false,.driving,.hold), (false,.driving,.resume):
+                    self.sent = nil
+                    self.pending = false
+                    self.inputHeld = kind == .hold
+                    self.step = value
+                    self.handleRevision += 1
+                    self.send(.synchronized)
+                case (true,.driving,.synchronized) where self.barriers > 0:
+                    self.barriers -= 1
+                case (true,.driving,.command) where self.inputHeld || self.barriers > 0:
+                    break
                 case (true,.driving,.command):
                     guard let actual = self.apply?(value), actual == value else { self.close(); return }
                     self.step = actual
@@ -251,6 +275,8 @@ import Observation
         offset = nil
         ping = nil
         sending = false
+        barriers = 0
+        inputHeld = false
         let lost = host && phase == .driving
         watchdog?.cancel()
         watchdog = nil

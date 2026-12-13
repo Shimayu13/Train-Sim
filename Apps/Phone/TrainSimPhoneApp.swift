@@ -55,7 +55,13 @@ private struct Handset: View {
                     Button("Macに接続") { link.join(code); code = "" }
                 }
             } else {
-                if link.phase == .driving { MasterHandle(link: link) }
+                if link.phase == .driving {
+                    if link.inputHeld {
+                        Label("接続中 ・ Macで再開または再試行",systemImage:"pause.circle")
+                    } else {
+                        MasterHandle(link: link).id(link.handleRevision)
+                    }
+                }
                 Button(link.phase == .driving ? "一時停止して切断" : "キャンセル",role:.destructive) { link.close() }
             }
         }.padding(20).buttonStyle(.bordered).controlSize(.large).preferredColorScheme(.dark)
@@ -78,7 +84,11 @@ private struct Handset: View {
 
 private struct MasterHandle: View {
     let link: CabLink
-    @State private var target = 0
+    @State private var target: Int
+    init(link: CabLink) {
+        self.link = link
+        _target = State(initialValue:link.step)
+    }
     @GestureState private var origin: Int?
 
     private func label(_ n: Int) -> String { n == 0 ? "N" : n > 0 ? "P\(n)" : "B\(-n)" }

@@ -70,8 +70,7 @@ public final class PracticeView: MTKView {
     private func invalidateFrame() {
         #if os(macOS)
         needsDisplay = true
-        #else
-        setNeedsDisplay()
+
         #endif
     }
     public var eye = CabEye() {
@@ -106,8 +105,14 @@ public final class PracticeView: MTKView {
         buffer = gpu.makeBuffer(bytes: boxes, length: count * MemoryLayout<TrackBox>.stride)
         guard depth != nil, queue != nil, buffer != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         isPaused = true
+        #if os(macOS)
         enableSetNeedsDisplay = true
         invalidateFrame()
+        #else
+        // Let MetalKit pace presentation independently of UIKit invalidation.
+        enableSetNeedsDisplay = false
+        preferredFramesPerSecond = 60
+        #endif
     }
 
     public override func draw(_ rect: CGRect) {

@@ -75,7 +75,7 @@ private struct Cab: View {
         epoch += 1
         lastSent = 0
         displayMeters = 0
-        link.close()
+        link.synchronizeHandle(step: 0, held: false)
         if let result = run.result { previous = resultText(result) }
         run = PracticeRun(profile: run.profile)
         pauseReason = nil
@@ -87,7 +87,7 @@ private struct Cab: View {
     private func togglePause() {
         guard run.result == nil else { return }
         let stopping = pauseReason == nil
-        link.close()
+        link.synchronizeHandle(step: run.step, held: stopping)
         pauseReason = stopping ? "一時停止" : nil
         lastTime = nil
         focused = true
@@ -310,12 +310,16 @@ private struct Cab: View {
         .onReceive(timer) { _ in
             update()
             syncWindow()
-            if !active && link.phase != .idle { link.close() }
+            if !active && link.phase == .driving && !link.inputHeld {
+                link.synchronizeHandle(step: run.step, held: true)
+            }
         }
         .onDisappear { link.close(); pad.close() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            if link.phase == .driving { link.close() }
-            if active { pauseReason = "運転画面を離れたため一時停止" }
+            if active {
+                pauseReason = "運転画面を離れたため一時停止"
+                link.synchronizeHandle(step: run.step, held: true)
+            }
         }
     }
 }

@@ -30,6 +30,26 @@ import Testing
         try await wait { phone.step == n && mac.step == n && !phone.pending }
     }
     #expect(phone.receipts == 4)
+    mac.synchronizeHandle(step:-8,held:true)
+    try await wait { phone.inputHeld }
+    phone.request(5)
+    #expect(!phone.pending)
+    try await Task.sleep(for:.milliseconds(1200))
+    #expect(phone.phase == .driving && !stopped)
+    mac.synchronizeHandle(step:-8,held:false)
+    try await wait { !phone.inputHeld && phone.step == -8 }
+    var applied: [Int] = []
+    mac.apply = { applied.append($0); return $0 }
+    // Cross an in-flight request with the result screen and an immediate retry.
+    phone.request(4)
+    mac.synchronizeHandle(step:-8,held:true)
+    mac.synchronizeHandle(step:0,held:false)
+    try await wait { phone.handleRevision == 4 && phone.step == 0 && !phone.pending }
+    #expect(applied.isEmpty)
+    phone.request(1)
+    try await wait { phone.step == 1 && mac.step == 1 }
+    #expect(applied == [1])
+    #expect(!stopped)
     phone.close()
     try await wait { stopped }
     #expect(mac.phase == .idle)
@@ -135,6 +155,11 @@ import TrainSimViewModel3D
     }
     #expect(received > 30)
     #expect(host.step == 3)
+    try await Task.sleep(for:.milliseconds(250))
+    #expect(pad.display(at: ProcessInfo.processInfo.systemUptime) == nil)
+    #expect(pad.phase == .driving)
+    display.publish(WindowSample(time:ProcessInfo.processInfo.systemUptime,meters:0,lateral:-0.65,aspect:2,epoch:1))
+    try await wait { pad.display(at:ProcessInfo.processInfo.systemUptime)?.meters == 0 }
     pad.close()
     try await wait { display.phase == .idle }
     phone.request(-1)
