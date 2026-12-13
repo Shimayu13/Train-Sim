@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import TrainSimLink
 import Combine
 import SwiftUI
@@ -209,7 +210,7 @@ private struct Cab: View {
                 .disabled(run.result == nil && !run.inputs.isEmpty)
                 .help("車両変更は出発前または結果表示中。Rで初期位置へ戻ります")
                 if link.phase == .searching {
-                    Text(link.code).font(.body.monospaced().bold()).foregroundStyle(accent)
+                    Text("iPhoneでQRを読み取り").foregroundStyle(accent)
                 } else if !link.message.isEmpty {
                     Text(link.message).font(.caption)
                 } else if link.phase == .driving {
@@ -228,6 +229,11 @@ private struct Cab: View {
                         .overlay { overlay }
                     Console(run: run, cars: formation.cars(run.profile))
                         .frame(height: height)
+                }
+            }
+            .overlay {
+                if link.phase == .searching {
+                    PairingCard(code: link.code)
                 }
             }
             Divider()
@@ -583,5 +589,32 @@ private struct Console: View {
         }
         p.shape([1102,208,1111,193,1185,198,1317,251,1313,276,1259,269,1243,247,1156,222,1123,224],
                 [0xe6e6de,0x8b9191,0xd3d7d2,0x575e64])
+    }
+}
+
+private struct PairingCard: View {
+    let code: String
+    @State private var image: CGImage?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("iPhoneのマスコンで読み取り").font(.headline)
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .interpolation(.none).resizable().frame(width: 216, height: 216)
+                    .padding(32).background(.white)
+            }
+            Text("手入力  " + code).monospaced()
+            Text("有効期間 120秒 ・ 共有しないでください").font(.caption)
+        }
+        .padding(16).background(.black.opacity(0.95), in: RoundedRectangle(cornerRadius: 16))
+        .task(id: code) {
+            let qr = CIFilter.qrCodeGenerator()
+            qr.message = Data(PairingQR.encode(code).utf8)
+            qr.correctionLevel = "M"
+            if let output = qr.outputImage {
+                image = CIContext().createCGImage(output, from: output.extent)
+            }
+        }
     }
 }

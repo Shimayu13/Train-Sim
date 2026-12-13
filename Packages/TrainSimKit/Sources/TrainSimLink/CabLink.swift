@@ -21,7 +21,7 @@ import Observation
     private var deadline = ContinuousClock.now
     private var sent: ContinuousClock.Instant?
     private static let service = "_trainsim._tcp"
-    private static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+    nonisolated static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
     public init() {}
 
     private func parameters() -> NWParameters {
