@@ -1,0 +1,121 @@
+#if os(macOS)
+import MetalKit
+import TrainSimViewModel3D
+
+private struct TrackBox {
+    let center, size, tint: SIMD4<Float>
+}
+
+private func scenery(target: Float) -> [TrackBox] {
+    var boxes: [TrackBox] = []
+    func box(_ x: Float, _ y: Float, _ z: Float, _ w: Float, _ h: Float, _ d: Float, _ rgb: Int) {
+        let color = SIMD4<Float>(Float(rgb >> 16), Float(rgb >> 8 & 255), Float(rgb & 255), 255) / 255
+        boxes.append(TrackBox(center: [x,y,z,1], size: [w,h,d,0], tint: color))
+    }
+    box(0,-0.7,600,500,0.5,1600,0x869264)
+    box(0,-0.29,600,3.8,0.32,1600,0x756f68)
+    for i in -20...2000 {
+        box(0,-0.11,Float(i)*0.65,2.25,0.12,0.21,0x484640)
+    }
+    for sign: Float in [-1,1] {
+        box(sign*0.55,0,600,0.085,0.13,1600,0xb7bfc2)
+        box(sign*0.55,0.076,600,0.105,0.03,1600,0xe1ebee)
+        box(sign*4,0.45,600,0.08,0.09,1600,0xdedbce)
+        for i in 0...440 {
+            box(sign*4,0,Float(i)*3,0.1,1.55,0.1,0x9a9c90)
+        }
+        for i in 0...85 {
+            let z = Float(i)*16
+            let height = Float((i*17 + (sign > 0 ? 5 : 0)) % 11 + 4)
+            let x = sign * Float(18 + i*11 % 13)
+            box(x,height/2-0.5,z,12,height,12,i%3 == 0 ? 0xc3b8ac : 0xc7cccb)
+            for level in 0..<Int(height/3) {
+                box(x-sign*6,Float(level)*3+1.6,z,0.1,1.2,9,0x627783)
+            }
+            if i % 3 != 0 {
+                box(sign*10,1,z,0.4,3,0.4,0x695749)
+                box(sign*10,3,z,3.6,4,4,i%2 == 0 ? 0x426b4c : 0x68894a)
+            }
+        }
+    }
+    for i in 0...33 {
+        let z = Float(i)*40
+        for sign: Float in [-1,1] {
+            box(sign*3,3.7,z,0.22,8.4,0.22,0x646e72)
+            box(sign*3,0.3,z,0.55,1.5,0.55,0x999891)
+        }
+        box(0,7.6,z,6.4,0.23,0.25,0x59666a)
+        box(0,6.5,z,0.06,2.2,0.06,0x353e42)
+    }
+    box(0,5.4,600,0.034,0.034,1600,0x353438)
+    // Platform, edge strip and stop marker on the left.
+    box(-4,0.28,target-70,5,1.4,175,0x959698)
+    box(-1.87,1,target-70,0.29,0.05,175,0xf5c449)
+    box(-1.68,1.95,target,0.07,1.9,0.07,0x34383a)
+    box(-1.68,2.67,target,0.85,0.85,0.06,0xffaa16)
+    box(-1.68,2.67,target-0.04,0.6,0.6,0.04,0x20282b)
+    box(-1.68,2.67,target-0.08,0.47,0.1,0.04,0xffffff)
+    return boxes
+}
+
+@MainActor
+public final class PracticeView: MTKView {
+    private var sky, track: (any MTLRenderPipelineState)?
+    private var depth: (any MTLDepthStencilState)?
+    private var queue: (any MTLCommandQueue)?
+    private var buffer: (any MTLBuffer)?
+    private var count = 0
+    public var eye = CabEye() {
+        didSet { needsDisplay = true }
+    }
+    public var meters: Double = 0 {
+        didSet { if meters != oldValue { needsDisplay = true } }
+    }
+
+    public func prepare(target: Double) throws {
+        guard let gpu = MTLCreateSystemDefaultDevice(), let library = gpu.makeDefaultLibrary()
+        else { throw CalibrationView.Failure.missingDeviceOrShader }
+        device = gpu
+        depthStencilPixelFormat = .depth32Float
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.colorAttachments[0].pixelFormat = colorPixelFormat
+        descriptor.depthAttachmentPixelFormat = depthStencilPixelFormat
+        func pipeline(_ name: String) throws -> any MTLRenderPipelineState {
+            descriptor.vertexFunction = library.makeFunction(name: name + "Vertex")
+            descriptor.fragmentFunction = library.makeFunction(name: name + "Fragment")
+            return try gpu.makeRenderPipelineState(descriptor: descriptor)
+        }
+        sky = try pipeline("sky")
+        track = try pipeline("track")
+        let test = MTLDepthStencilDescriptor()
+        test.depthCompareFunction = .less
+        test.isDepthWriteEnabled = true
+        depth = gpu.makeDepthStencilState(descriptor: test)
+        queue = gpu.makeCommandQueue()
+        let boxes = scenery(target: Float(target))
+        count = boxes.count
+        buffer = gpu.makeBuffer(bytes: boxes, length: count * MemoryLayout<TrackBox>.stride)
+        guard depth != nil, queue != nil, buffer != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
+        isPaused = true
+        enableSetNeedsDisplay = true
+        needsDisplay = true
+    }
+
+    public override func draw(_ rect: CGRect) {
+        guard let sky, let track, let command = queue?.makeCommandBuffer(),
+              let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
+              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.setDepthStencilState(depth)
+        encoder.setRenderPipelineState(sky)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.setRenderPipelineState(track)
+        var camera = SIMD4(eye.position(frontMeters: meters), Float(drawableSize.width / max(1, drawableSize.height)))
+        encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+        encoder.setVertexBuffer(buffer, offset: 0, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 36, instanceCount: count)
+        encoder.endEncoding()
+        command.present(drawable)
+        command.commit()
+    }
+}
+#endif
