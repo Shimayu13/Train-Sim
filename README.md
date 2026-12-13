@@ -1,6 +1,6 @@
 # Train-Sim
 
-Swift 6 と Metal による電車運転シミュレーターの開発版。Mac版はM1の直線運転、子機はM0の単体試験です。端末間通信はM2で実装します。
+Swift 6 と Metal による電車運転シミュレーターの開発版。M2の第1段階としてMacの直線運転とiPhoneのマスコンを連携します。iPadは単体試験の段階です。
 
 ## 起動
 
@@ -10,9 +10,18 @@ Xcode で TrainSim.xcodeproj を開き、次の共有 Scheme と実行先を選�
 |---|---|---|
 | TrainSimMac | My Mac | 1,000 mの架空試験線と運転計器 |
 | TrainSimPad | iPad シミュレーター | 拡張車窓用の三角形 |
-| TrainSimPhone | iPhone シミュレーター | B1・N・P1 のローカル切替 |
+| TrainSimPhone | iPhone実機 | Macの承認後にB8〜N〜P5を操作 |
 
 開発基準は Xcode 27.2。Metal Toolchain と iOS Simulator ランタイムが必要です。実機へのインストール時は署名チームと固有の Bundle ID を設定してください。必要に応じて Git 管理外の Config/Local.xcconfig で DEVELOPMENT_TEAM と TRAINSIM_PREFIX を上書きできます。
+
+## M2 第1段階　iPhoneで運転する
+
+1. MacとiPhoneを同じLANに接続し、両方のアプリを起動します。ローカルネットワークの利用を許可します。Macは前面に置きます。
+2. Macで車両・編成を選び、停車中のNで「iPhone接続」を押します。上部に出る16文字のコードを120秒以内にiPhoneへ入力します。許可ダイアログ等で受付が終了した場合は再開し、新しいコードを発行します。
+3. iPhoneで「Macに接続」を押し、自分の接続要求であることを確認してMacで30秒以内に承認します。承認後はiPhoneの↓で力行、↑で制動、Nで切にします。Macの確定段を受信すると表示が変わり触覚が作動します。
+4. 切断や約1秒間の応答途絶でMacはNに戻して一時停止します。再開するとMac単体操作になります。再試行・一時停止でも操作権が切れます。再接続は停車中のN、またはRで初期位置へ戻してから行います。
+
+試作ではBonjourと一回限りのコードによるTLS事前共有鍵を使います。QR・証明書照合、走行中の再接続、iPad同期は未実装です。コードは画面共有しないでください。通信を含めた同一Mac内の自動試験は `TRAINSIM_LAN_TEST=1 swift test --package-path Packages/TrainSimKit` で実行します。実機での触覚・遅延・片方向断は別途確認します。
 
 ## Mac の運転方法
 

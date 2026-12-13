@@ -1,3 +1,4 @@
+import TrainSimLink
 import Combine
 import SwiftUI
 import TrainSimDrive
@@ -39,6 +40,7 @@ private struct TrackSurface: NSViewRepresentable {
 private struct Cab: View {
     @AppStorage("cabOffsetCM") private var offsetCM = 65.0
     @State private var formation = Formation.main
+    @State private var link = CabLink()
     @State private var run = PracticeRun()
     @State private var clock = FrameClock()
     @State private var lastTime: TimeInterval?
@@ -59,10 +61,11 @@ private struct Cab: View {
     }
 
     private func select(_ step: Int) {
-        if active { run.select(step) }
+        if active && link.phase == .idle { run.select(step) }
     }
 
     private func reset() {
+        link.close()
         if let result = run.result { previous = resultText(result) }
         run = PracticeRun(profile: run.profile)
         pauseReason = nil
@@ -73,7 +76,9 @@ private struct Cab: View {
 
     private func togglePause() {
         guard run.result == nil else { return }
-        pauseReason = pauseReason == nil ? "一時停止" : nil
+        let stopping = pauseReason == nil
+        link.close()
+        pauseReason = stopping ? "一時停止" : nil
         lastTime = nil
         focused = true
     }
@@ -94,14 +99,45 @@ private struct Cab: View {
         for _ in 0..<ticks { run.advance() }
     }
 
+    @ViewBuilder private var remote: some View {
+        switch link.phase {
+        case .idle:
+            Button("iPhone接続") {
+                link.listen()
+                link.apply = { next in
+                    guard active else { return nil }
+                    run.select(next)
+                    return run.step
+                }
+                link.onLoss = {
+                    if run.result == nil {
+                        run.select(0)
+                        pauseReason = "iPhoneの操作を終了・一時停止"
+                        lastTime = nil
+                    }
+                }
+            }.disabled(!active || run.step != 0 || run.speed != 0)
+            .help("停車中に切 N で受付を開始")
+        case .searching, .connecting, .waiting:
+            Text(link.phase == .searching ? "受付中" : "接続中")
+            Button("中止") { link.close() }
+        case .approval:
+            Button("iPhone操作を承認") { link.approve() }.disabled(!active)
+            Button("拒否") { link.close() }
+        case .driving:
+            Button("操作をMacに戻す") { link.close() }
+        }
+    }
+
     private var controls: some View {
         HStack(spacing: 12) {
             Group {
                 Button("↑  ブレーキ") { select(run.step - 1) }
                 Button("N  切") { select(0) }
                 Button("↓  力行") { select(run.step + 1) }
-            }.disabled(!active)
+            }.disabled(!active || link.phase != .idle)
             Spacer()
+            remote
             Button(pauseReason == nil ? "Space  停止" : "再開") { togglePause() }
                 .disabled(run.result != nil)
             Button("R  再試行") { reset() }
@@ -131,7 +167,7 @@ private struct Cab: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("M1").bold().foregroundStyle(accent)
+                Text("M2").bold().foregroundStyle(accent)
                 Text("直線運転  /  1,000 m").bold()
                 Spacer()
                 Menu {
@@ -172,8 +208,16 @@ private struct Cab: View {
                 .fixedSize()
                 .disabled(run.result == nil && !run.inputs.isEmpty)
                 .help("車両変更は出発前または結果表示中。Rで初期位置へ戻ります")
-                Text(String(format: "起動 %.2f  /  常用最大 %.1f km/h/s", run.profile.startingRate, run.profile.serviceRate))
+                if link.phase == .searching {
+                    Text(link.code).font(.body.monospaced().bold()).foregroundStyle(accent)
+                } else if !link.message.isEmpty {
+                    Text(link.message).font(.caption)
+                } else if link.phase == .driving {
+                    Text("iPhone 操作中").foregroundStyle(accent)
+                } else {
+                    Text(String(format: "起動 %.2f  /  常用最大 %.1f km/h/s", run.profile.startingRate, run.profile.serviceRate))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }.padding(.horizontal, 20).padding(.vertical, 12)
             GeometryReader { geo in
                 let height = min(geo.size.height * 0.43, geo.size.width * 310 / 1400)
@@ -205,8 +249,13 @@ private struct Cab: View {
             }
             return .handled
         }
-        .onReceive(timer) { _ in update() }
+        .onReceive(timer) { _ in
+            update()
+            if !active && link.phase != .idle { link.close() }
+        }
+        .onDisappear { link.close() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if link.phase == .driving { link.close() }
             if active { pauseReason = "運転画面を離れたため一時停止" }
         }
     }

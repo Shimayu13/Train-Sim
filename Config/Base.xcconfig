@@ -9,3 +9,4 @@ CODE_SIGN_STYLE = Automatic
 TRAINSIM_PREFIX = dev.local.trainsim
 PRODUCT_BUNDLE_IDENTIFIER = $(TRAINSIM_PREFIX).$(TARGET_NAME)
 #include? "Local.xcconfig"
+INFOPLIST_FILE = Config/Link.plist

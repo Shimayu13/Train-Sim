@@ -21,6 +21,6 @@ let package = Package(
         .target(name: "TrainSimViewModel3D", dependencies: ["TrainSimCore"]),
         .target(name: "TrainSimGraphics", dependencies: ["TrainSimCore", "TrainSimScenery", "TrainSimViewModel3D"]),
         .target(name: "TrainSimSound", dependencies: ["TrainSimCore"]),
-        .testTarget(name: "TrainSimCoreTests", dependencies: ["TrainSimCore", "TrainSimDrive", "TrainSimViewModel3D"]),
+        .testTarget(name: "TrainSimCoreTests", dependencies: ["TrainSimCore", "TrainSimDrive", "TrainSimLink", "TrainSimViewModel3D"]),
     ]
 )
