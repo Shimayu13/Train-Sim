@@ -119,3 +119,25 @@ import Testing
     #expect(run.reservoirKPa > low && run.reservoirKPa <= 850)
     #expect(run.position == 0)
 }
+
+@Test func formationLayoutsAndLights() {
+    for profile in TrainProfile.allCases {
+        for choice in Formation.allCases {
+            let cars = choice.cars(profile)
+            let mainCount = profile == .e235 ? 11 : 10
+            let expected = choice == .combined ? 15 : choice == .main ? mainCount : 15-mainCount
+            #expect(cars.count == expected)
+            #expect(Set(cars.map(\.number)).count == expected)
+            #expect(cars.filter(\.doubleDeck).map(\.number) == (choice == .auxiliary ? [] : ["4","5"]))
+            for car in cars {
+                #expect(Formation.indication(car, step: 2, acceleration: 0.3, speed: 5) == (car.motor ? .power : .off))
+                #expect(Formation.indication(car, step: -3, acceleration: -0.5, speed: 5) == (car.motor ? .brake : .off))
+                #expect(Formation.indication(car, step: 0, acceleration: -0.01, speed: 5) == .off)
+                #expect(Formation.indication(car, step: -3, acceleration: -0.5, speed: 0) == .off)
+            }
+        }
+    }
+    #expect(Formation.combined.cars(.e235).filter(\.motor).map(\.number) == ["増2","増3","2","3","6","7","9","10"])
+    #expect(Formation.combined.cars(.e233).filter(\.motor).map(\.number) == ["2","3","6","7","8","9","12","13"])
+    #expect(Formation.combined.cars(.e231).filter(\.motor).map(\.number) == ["2","3","8","9","12","13"])
+}

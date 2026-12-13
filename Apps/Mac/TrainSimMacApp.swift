@@ -38,6 +38,7 @@ private struct TrackSurface: NSViewRepresentable {
 
 private struct Cab: View {
     @AppStorage("cabOffsetCM") private var offsetCM = 65.0
+    @State private var formation = Formation.main
     @State private var run = PracticeRun()
     @State private var clock = FrameClock()
     @State private var lastTime: TimeInterval?
@@ -144,6 +145,20 @@ private struct Cab: View {
                     Text(offsetCM == 0 ? "視点 中央" : "視点 左 " + String(Int(offsetCM)) + " cm")
                 }.fixedSize()
                 Menu {
+                    ForEach(Formation.allCases, id: \.self) { choice in
+                        Button("\(choice.cars(run.profile).count)両") {
+                            if formation != choice {
+                                formation = choice
+                                previous = nil
+                                reset()
+                            }
+                            focused = true
+                        }
+                    }
+                } label: { Text("\(formation.cars(run.profile).count)両") }
+                .fixedSize()
+                .disabled(run.result == nil && !run.inputs.isEmpty)
+                Menu {
                     ForEach(TrainProfile.allCases, id: \.self) { profile in
                         Button(profile.rawValue) {
                             if profile != run.profile {
@@ -167,7 +182,7 @@ private struct Cab: View {
                         .allowsHitTesting(false)
                         .overlay { Windshield(profile: run.profile).allowsHitTesting(false) }
                         .overlay { overlay }
-                    Console(run: run)
+                    Console(run: run, cars: formation.cars(run.profile))
                         .frame(height: height)
                 }
             }
@@ -237,9 +252,9 @@ private struct Windshield: View {
             let p = Paint(g:context)
             switch profile {
             case .e231:
-                p.shape([0,0,289,0,317,500,120,500,111,135,0,111],[0x343d42,0x12181a])
-                p.shape([125,86,277,80,308,500,139,500],[0x777977,0xd4d2c8,0x858585])
-                p.shape([151,119,160,119,173,500,164,500],[0x444a50])
+                p.shape([0,0,289,0,289,500,111,500,111,135,0,111],[0x343d42,0x12181a])
+                p.shape([125,86,277,80,277,500,125,500],[0x777977,0xd4d2c8,0x858585])
+                p.shape([151,119,160,119,160,500,151,500],[0x444a50])
                 p.box(154,178,103,84,[0xc7c7be,0x767b80],4)
                 p.box(164,193,81,5,[0x41474a])
             case .e233:
@@ -248,13 +263,13 @@ private struct Windshield: View {
                 p.shape([230,97,305,105,341,500,264,500],[0x747983,0xd7dce1,0x9faab7])
             case .e235:
                 var frame = Path()
-                frame.addLines([.zero,CGPoint(x:328,y:0),CGPoint(x:378,y:500),CGPoint(x:197,y:500),CGPoint(x:166,y:212)])
+                frame.addLines([.zero,CGPoint(x:328,y:0),CGPoint(x:328,y:500),CGPoint(x:166,y:500),CGPoint(x:166,y:212)])
                 frame.addQuadCurve(to:CGPoint(x:105,y:144),control:CGPoint(x:163,y:156))
                 frame.addLine(to:CGPoint(x:0,y:120))
                 frame.closeSubpath()
                 p.fill(frame,[0x263036,0x090f16])
-                p.shape([190,82,318,75,371,500,230,500],[0x525f69,0xb0c2cc,0x647a86])
-                p.shape([246,105,304,98,352,500,281,500],[0x9ca9af,0xe0e6ea,0xa0acb4])
+                p.shape([190,82,318,75,318,500,190,500],[0x525f69,0xb0c2cc,0x647a86])
+                p.shape([246,105,304,98,304,500,246,500],[0x9ca9af,0xe0e6ea,0xa0acb4])
             }
             p.shape([0,0,1400,0,1400,112,1280,97,325,88,0,38],[0x545960,0xb3bdc5,0x363f4a])
             p.shape([0,29,271,105,275,142,0,75],[0xa5a9af,0x484f56])
@@ -263,7 +278,7 @@ private struct Windshield: View {
             p.box(282,39,987,32,trim,5)
             p.box(307,71,938,16,[0x242830,0x88868a])
             for x in [316.0,1230.0] {
-                let end = x < 600 ? x+19 : x-19
+                let end = profile == .e233 ? (x < 600 ? x+19 : x-19) : x
                 p.shape([x,71,x+9,71,end+9,314,end,314],[0x191c21,0x696874])
                 p.box(end-4,310,18,7,trim)
                 p.disc(x+12,25,4,[0xc1c9cd,0x25272a])
@@ -278,6 +293,7 @@ private struct Windshield: View {
 
 private struct Console: View {
     let run: PracticeRun
+    let cars: [Formation.Car]
     var body: some View {
         Canvas { context, size in
             let scale = min(size.width/1400,size.height/310)
@@ -295,8 +311,8 @@ private struct Console: View {
     private let rubber = [0x101419,0x465361,0x141b22,0x05080d]
     private let metal = [0x667480,0xe3eaec,0x909eac,0x48535b]
     private func housing(_ p: Paint) {
-        p.shape([174,0,1130,0,1400,23,1400,225,110,225],[0x78848b,0x070c11,0x272d34,0x525960])
-        p.shape([185,12,1120,12,1400,35,1400,213,130,213],[0x05080b,0x34393f,0x484c50])
+        p.shape(run.profile == .e233 ? [174,0,1130,0,1400,23,1400,225,110,225] : [150,0,1390,0,1390,225,150,225],[0x78848b,0x070c11,0x272d34,0x525960])
+        p.shape(run.profile == .e233 ? [185,12,1120,12,1400,35,1400,213,130,213] : [162,12,1378,12,1378,213,162,213],[0x05080b,0x34393f,0x484c50])
         for x in [408.0,752,1052,1356] {
             for y in [23.0,196] {
                 p.disc(x,y,4,metal)
@@ -369,7 +385,7 @@ private struct Console: View {
     }
 
     private func cluster(_ p: Paint) {
-        p.shape([207,15,471,15,458,202,156,202],[0x040608,0x131922,0x63717a])
+        p.shape(run.profile == .e233 ? [207,15,471,15,458,202,156,202] : [179,15,466,15,466,202,179,202],[0x040608,0x131922,0x63717a])
         p.box(202,20,255,180,[0x020508,0x151c26],5)
         p.box(209,27,241,166,[0x303e49])
         gauge(p,234,56,17,110/150,["0","50","100","150"],"V")
@@ -446,15 +462,22 @@ private struct Console: View {
         p.box(587,126,244,42,[0x62686d])
         p.label("ドア",602,136,9)
         p.label("←",602,153,12)
-        let count = run.profile == .e235 ? 11 : 10
-        let w = 208.0/Double(count)
-        for i in 0..<count {
+        let w = min(25,208.0/Double(cars.count))
+        for (i,car) in cars.enumerated() {
             let left = 618+Double(i)*w
-            p.label("閉",left+w/2,136,9)
+            let state = Formation.indication(car, step: run.step, acceleration: run.acceleration, speed: run.speed)
+            let fill = state == .power ? 0x9cdaea : state == .brake ? 0xffdb52 : 0x535357
+            p.label("閉",left+w/2,135,9)
             p.box(left,144,w-1,15,[0xe1eced])
-            p.box(left+1,145,w-3,13,[i == 0 ? 0x9cdaea : 0x535357])
-            p.label(String(i+1),left+w/2,151,10,i == 0 ? 0x283336 : 0xffffff)
-            for dx in [3.0,w-4] { p.disc(left+dx,161,1.5,[0xe5eeee]) }
+            p.box(left+1,145,w-3,13,[fill])
+            if car.doubleDeck {
+                p.box(left+1,141,w-3,5,[0x87c991])
+                p.box(left+2,142,w-5,2,[0x253e36])
+                p.box(left+2,156,w-5,2,[0x87c991])
+            }
+            let fontSize = w < 15 ? (car.number.hasPrefix("増") ? 7.0 : 8.5) : 10
+            p.label(car.number,left+(w-1)/2,151,fontSize,state == .off ? 0xffffff : 0x182633)
+            for dx in [3.0,w-4] { p.disc(left+dx,161,1.5,[car.motor ? 0xffffff : 0x303237]) }
         }
         for (i,title) in ["運転士","運転情報","列車種別","設定"].enumerated() {
             let left = 590+Double(i)*60
@@ -462,7 +485,7 @@ private struct Console: View {
             p.label(title,left+28,180,10,i == 1 ? 0xbcffac : 0xffffff)
         }
 
-        p.shape([1080,25,1374,44,1398,210,1068,201],[0x05070a,0x202930,0x080b0e])
+        p.shape(run.profile == .e233 ? [1080,25,1374,44,1398,210,1068,201] : [1078,25,1374,25,1374,201,1078,201],[0x05070a,0x202930,0x080b0e])
         p.box(1094,49,266,142,[0x192e51,0x354a6c])
         let states = [("力行",run.step>0),("惰行",run.step==0 && run.speed>0),
                       ("制動",run.step<0),("停止",run.speed==0),("走行",run.speed>0),
