@@ -43,9 +43,28 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]], uint instance [[instance_i
             box.tint.xyz * light[id/6], z};
 }
 
-fragment float4 trackFragment(TrackVertex in [[stage_in]]) {
-    float fog = smoothstep(22.0, 360.0, in.distance);
-    return float4(mix(in.color, float3(0.83,0.89,0.90), fog), 1);
+struct Daylight {
+    float day, direct, haze;
+    float3 ambient, tint, horizon;
+};
+Daylight daylight(float4 sun) {
+    float day = smoothstep(-.22,.25,sun.z);
+    float warm = 1-smoothstep(.04,.50,sun.z);
+    float cover = sun.w==0 ? 0 : (sun.w==1 ? .78 : .96);
+    float haze = sun.w==3 ? 7 : (sun.w==2 ? 2.5 : 1);
+    float direct = smoothstep(-.015,.14,sun.z)*(1-cover);
+    float3 tint = mix(float3(1,.97,.88),float3(1,.48,.19),warm);
+    float3 ambient = mix(float3(.012,.023,.062),float3(.74,.84,1),day);
+    ambient *= mix(1.0, .69, cover)*(sun.w==2 ? .62 : 1);
+    float3 horizon = mix(float3(.055,.08,.16),float3(.81,.88,.95),day);
+    horizon = mix(horizon,float3(.98,.55,.29),warm*direct*.79);
+    if(sun.w==2) horizon*=.64;
+    return {day,direct,haze,ambient,tint,horizon};
+}
+fragment float4 trackFragment(TrackVertex in [[stage_in]], constant float4 &sun [[buffer(0)]]) {
+    Daylight d=daylight(sun);
+    float fog = smoothstep(8.0,360.0,in.distance*d.haze);
+    return float4(mix(in.color*(sqrt(d.ambient)*.85+d.tint*d.direct*.24),d.horizon,fog),1);
 }
 
 struct SkyVertex { float4 position [[position]]; float2 uv; };
@@ -53,13 +72,10 @@ vertex SkyVertex skyVertex(uint id [[vertex_id]], constant float4 &mapping [[buf
     constexpr float2 points[] = {{-1,-1},{3,-1},{-1,3}};
     return {float4(points[id], 0.99999, 1), points[id]*mapping.xy + mapping.zw};
 }
-fragment float4 skyFragment(SkyVertex in [[stage_in]]) {
-    float2 uv = in.uv;
-    float3 sky = mix(float3(0.83,0.89,0.90),float3(0.27,0.56,0.81),
-                     smoothstep(0.14,1.18,uv.y));
-    float sun = length((uv-float2(-0.52,0.63))*float2(2,1));
-    sky += float3(0.29,0.21,0.12)*exp(-sun*3.8);
-    return float4(sky,1);
+fragment float4 skyFragment(SkyVertex in [[stage_in]], constant float4 &sun [[buffer(0)]]) {
+    Daylight d=daylight(sun);
+    float3 top=mix(float3(.012,.022,.065),sun.w==0 ? float3(.26,.54,.84) : d.horizon*.77,d.day);
+    return float4(mix(d.horizon,top,smoothstep(.06,1.18,in.uv.y)),1);
 }
 
 // Tools/export_cab.py: 24-byte vertices in Blender world coordinates.
@@ -69,15 +85,14 @@ struct CabPixel {
     float3 rgb;
     float2 uv;
     float3 world;
+    float3 normal;
+    float3 view;
+    float ao;
     uint kind [[flat]];
 };
-vertex CabPixel cabVertex(uint id [[vertex_id]], constant float4 &camera [[buffer(0)]],
-                         device const CabPoint *points [[buffer(1)]],
-                         constant float4 &mapping [[buffer(2)]],
-                         constant float &step [[buffer(3)]]) {
-    CabPoint v = points[id];
+float3 cabPosition(CabPoint v,float step,thread float3 &n) {
     float3 p = float3(v.xyz);
-    float3 n = normalize(float3(v.normal.xyz)/127.0);
+
     uint kind = v.surface.w;
     if (kind == 4) {
         float a = step * .055;
@@ -86,32 +101,94 @@ vertex CabPixel cabVertex(uint id [[vertex_id]], constant float4 &camera [[buffe
         p.yz = pivot + turn*(p.yz-pivot);
         n.yz = turn*n.yz;
     }
+    return p;
+}
+float3 lightSpace(float3 world,float3 sun) {
+    float3 u=normalize(cross(sun,float3(0,0,1)));
+    float3 v=cross(u,sun);
+    float3 p=world-float3(0,.55,1.14);
+    return float3(dot(p,u)/2.25,dot(p,v)/2.25,.5-dot(p,sun)/4.5);
+}
+vertex float4 sunVertex(uint id [[vertex_id]],device const CabPoint *points [[buffer(1)]],
+                        constant float4 &sun [[buffer(2)]],constant float &step [[buffer(3)]]) {
+    float3 n=0;
+    return float4(lightSpace(cabPosition(points[id],step,n),sun.xyz),1);
+}
+float visibility(float3 world,float3 normal,float3 sun,depth2d<float> map) {
+    constexpr sampler shadow(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float3 q=lightSpace(world+normal*.0028,sun);
+    float2 uv=q.xy*float2(.5,-.5)+.5;
+    float sum=0;
+    for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++)
+        sum+=map.sample_compare(shadow,uv+float2(i,j)/float(map.get_width()),q.z-.00034);
+    return sum/9;
+}
+vertex CabPixel cabVertex(uint id [[vertex_id]], constant float4 &camera [[buffer(0)]],
+                         device const CabPoint *points [[buffer(1)]],
+                         constant float4 &mapping [[buffer(2)]],
+                         constant float &step [[buffer(3)]]) {
+    CabPoint v = points[id];
+    uint kind = v.surface.w;
+    float3 n=normalize(float3(v.normal.xyz)/127.0);
+    float3 p=cabPosition(v,step,n);
     float3 ray = p-float3(camera.x,0,1.60);
     float2 front = cabFocal(camera.x)*float2(ray.x,camera.w*ray.z)-float2(0,.12*ray.y);
-    float diffuse = saturate(dot(n,normalize(float3(-.45,.55,.85))));
-    float spec = pow(saturate(dot(n,normalize(float3(-.45,.55,.85)-normalize(ray)))),32.0);
-    float3 rgb = float3(v.surface.xyz)/255.0;
-    rgb = rgb*(.76+.36*diffuse+.13*n.z)+.15*spec;
-    if (kind==5) rgb=float3(1,.99,.94);
     return {float4((front-mapping.zw*ray.y)/mapping.xy,.45*(ray.y-.035),ray.y),
-            rgb,float2(v.uv),p,kind};
+            float3(v.surface.xyz)/255.0,float2(v.uv),p,n,-ray,float(v.normal.w)/127,kind};
 }
-fragment float4 cabFragment(CabPixel in [[stage_in]],texture2d<float> lcd [[texture(0)]]) {
-    if (in.kind>=1 && in.kind<=3) {
+fragment float4 cabFragment(CabPixel in [[stage_in]],texture2d<float> lcd [[texture(0)]],
+                            depth2d<float> map [[texture(1)]],constant float4 &sun [[buffer(0)]]) {
+    Daylight d=daylight(sun);
+    float3 p=in.world, n=normalize(in.normal), view=normalize(in.view);
+    if(dot(n,view)<0) n=-n;
+    float3 reflected=reflect(-view,n);
+    float window=smoothstep(.52,.98,reflected.y)*(1-smoothstep(.14,.49,abs(reflected.z)));
+    float lamp=(1-d.day)*.41+.32+.04*sun.w;
+    if(in.kind==5) return float4(1,.99,.94,1);
+    if(in.kind>=1 && in.kind<=3) {
         constexpr sampler s(filter::linear,address::clamp_to_edge);
         float2 uv=clamp(in.uv,0.002,0.998);
         uv.x=(uv.x+float(in.kind-1))/3.0;
-        return float4(lcd.sample(s,uv).rgb,1);
+        return float4(lcd.sample(s,uv).rgb*(.83+.17*d.day)+window*d.ambient*.055,1);
     }
-    // Soft attenuation near the side walls, header and hood.
-    float3 p = in.world;
-    float wall = smoothstep(1.12,1.36,abs(p.x));
-    float header = smoothstep(1.20,1.52,p.y);
-    float roof = smoothstep(1.98,2.22,p.z);
-    float shade = 1-.16*(wall*header+roof*wall+roof*header);
-    float ledge = smoothstep(.68,.95,p.y)*(1-smoothstep(.12,.28,p.x));
-    shade -= ledge*.22*(1-smoothstep(1.16,1.26,p.z));
-    float strip = exp(-pow(abs(abs(p.x)-.94)*3.8,2.0))*roof;
-    float3 light = float3(.99,1,1.02)*shade + float3(.38,.35,.31)*strip;
-    return float4(in.rgb*light,1);
+    float rough=in.kind==0 ? clamp(in.uv.x,.18,.94) : .47;
+    float metal=in.kind==0 ? saturate(in.uv.y) : .1;
+    float3 base=pow(in.rgb,float3(2.2));
+    float3 f0=mix(float3(.035),base,metal);
+    float3 fresnel=f0+(1-f0)*pow(1-saturate(dot(n,view)),5.0);
+    float3 strip=float3(copysign(.94,p.x),.48,2.15)-p;
+    float soft=saturate(dot(n,normalize(strip))*.65+.35)/(1+.48*dot(strip,strip));
+    float3 indoor=float3(1,.94,.83)*lamp*(.15+.80*soft);
+    // Broad light from the windscreen and both side windows.
+    float3 side=float3(copysign(1.34,p.x),.72,1.58)-p;
+    float3 front=float3(0,1.5,1.49)-p;
+    float wash=saturate(.48+.52*dot(n,normalize(side)))/(1+dot(side,side)*2);
+    wash+=saturate(.5+.5*dot(n,normalize(front)))/(1+dot(front,front));
+    float towards=saturate(.5+.43*p.x*sun.x);
+    float3 bounce=d.ambient*(.35+.19*n.z+.88*wash);
+    bounce+=d.tint*d.direct*(.14+.48*towards)*(.28+wash);
+    float hood=smoothstep(.63,.92,p.y)*(1-smoothstep(.10,.26,p.x));
+    bounce*=1-.33*hood*(1-smoothstep(1.16,1.28,p.z));
+    float ao=.19+.81*in.ao;
+    float3 light=base*(bounce+indoor)*ao;
+    float nl=saturate(dot(n,sun.xyz));
+    if(nl>0 && d.direct>.001) {
+        float lit=visibility(p,n,sun.xyz,map)*d.direct;
+        float gloss=pow(saturate(dot(reflected,sun.xyz)),clamp(2/pow(rough,4.0),4.0,320.0));
+        light+=d.tint*lit*(base*nl*3.6+gloss*fresnel*3.5);
+    }
+    float highlight=pow(saturate(dot(reflected,normalize(strip))),16.0/rough);
+    light+=fresnel*ao*(d.ambient*(.11+window*.72)+lamp*(.05+highlight*.9))*(1-rough);
+    // Long specular reflection of the two ceiling luminaires.
+    float3 ceiling=p+reflected*((2.15-p.z)/max(.01,reflected.z));
+    float rim=1-smoothstep(.018,.065+rough*.46,abs(abs(ceiling.x)-.94));
+    rim*=smoothstep(.03,.25,reflected.z)*(1-smoothstep(.89,1.28,abs(ceiling.y-.38)));
+    light+=float3(1,.97,.89)*fresnel*rim*lamp*(1.1-rough);
+    // Fine moulded texture anchored to the cab, independent of viewport size.
+    float3 cell=fract(floor(p*690)*float3(.1031,.11369,.13787));
+    cell+=dot(cell,cell.yzx+19.19);
+    light*=1+.095*rough*(fract((cell.x+cell.y)*cell.z)-.5);
+    // Gentle shoulder keeps sunlit paint from clipping.
+    light=light*(1+light*.21)/(1+light*.92);
+    return float4(pow(max(light,float3(0)),float3(1.0/2.2)),1);
 }

@@ -1,9 +1,31 @@
 """Run in Blender after interior.py. World metres, Z up, Y forward."""
-import bpy, struct
+import bpy, struct, math
+from mathutils.bvhtree import BVHTree
 from pathlib import Path
 from mathutils import Vector
 root=Path(__file__).resolve().parents[1]
 assets=root/'Packages/TrainSimKit/Sources/TrainSimGraphics/Resources'
+def bake_visibility(vertices, indices):
+    # Cosine-weighted hemisphere. Retain short-range occlusion only, so the
+    # direct sun and ceiling lamps can still change independently at runtime.
+    positions=[struct.unpack_from('<3f',v) for v in vertices]
+    tree=BVHTree.FromPolygons(positions,list(zip(*[iter(indices)]*3)),all_triangles=True)
+    rays=[]
+    for i in range(24):
+        r=math.sqrt((i+.5)/24)
+        rays.append((r*math.cos(i*2.39996),r*math.sin(i*2.39996),math.sqrt(1-r*r)))
+    for v,pos in zip(vertices,positions):
+        n=Vector(struct.unpack_from('3b',v,12)).normalized()
+        origin=Vector(pos)+n*.0012
+        a=n.orthogonal().normalized()
+        b=n.cross(a)
+        occ=0
+        if v[19] == 0:
+            for x,y,z in rays:
+                d=tree.ray_cast(origin,a*x+b*y+n*z,.21)[3]
+                if d is not None: occ+=(1-d/.21)**2
+        yield v[:15]+bytes([round(127*(1-occ/len(rays)))])+v[16:]
+
 for series in ('E233','E235','E231'):
     bpy.ops.wm.open_mainfile(filepath=str(root/'Local/Cab'/(series+'-Cab.blend')))
     graph=bpy.context.evaluated_depsgraph_get()
@@ -32,15 +54,18 @@ for series in ('E233','E235','E231'):
                 if i not in cache:
                     pos=matrix@mesh.vertices[mesh.loops[i].vertex_index].co
                     n=(normal@corners[i].vector).normalized()
-                    u,v=uv.data[i].uv if kind in (1,2,3) else (0,0)
+                    u,v=uv.data[i].uv if kind in (1,2,3) else (
+                        shader.inputs['Roughness'].default_value if shader else .5,
+                        1-shader.inputs['Metallic'].default_value if shader else 1)
                     key=struct.pack('<3f4b3sB2e',*pos,*(round(c*127) for c in n),0,color,kind,u,1-v)
                     cache[i]=vertices.setdefault(key,len(vertices))
                 indices.append(cache[i])
         obj.to_mesh_clear()
     if {v[19] for v in vertices} != set(range(6)):
         raise ValueError(f'{series}: missing display, grip, light or shell')
+    packed=b''.join(bake_visibility(vertices,indices))
     with (assets/(series+'.cabmesh')).open('wb') as f:
         f.write(struct.pack('<4sIII',b'CAB1',len(vertices),len(indices),24))
-        f.write(b''.join(vertices))
+        f.write(packed)
         f.write(struct.pack('<%dI'%len(indices),*indices))
     print(series,len(vertices),len(indices),set(v[19] for v in vertices))

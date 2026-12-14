@@ -30,6 +30,7 @@ private struct TrackSurface: NSViewRepresentable {
     let meters: Double
     let lateral: Double
     let scale: Double
+    let lighting: CabLighting
     let console: Console
     final class Coordinator { var key = "" }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -55,7 +56,7 @@ private struct TrackSurface: NSViewRepresentable {
         let key = "\(run.profile)-\(run.tick/3)-\(run.step)-\(console.cars.count)"
         let changed = context.coordinator.key != key
         do {
-            try view.configureCab(console.style, step:run.step, scale:scale,
+            try view.configureCab(console.style, lighting:lighting, step:run.step, scale:scale,
                                   display:changed ? console.image() : nil)
             context.coordinator.key = key
         } catch {
@@ -67,6 +68,8 @@ private struct TrackSurface: NSViewRepresentable {
 
 private struct Cab: View {
     @AppStorage("cabOffsetCM") private var offsetCM = 65.0
+    @AppStorage("cabLightCode") private var lightCode = 0
+    private var lighting: CabLighting { CabLighting(lightCode) }
     @State private var formation = Formation.main
     @State private var link = CabLink()
     @State private var pad = CabLink(viewport: true)
@@ -146,7 +149,7 @@ private struct Cab: View {
             let style: CabStyle = switch run.profile { case .e231: .e231; case .e233: .e233; case .e235: .e235 }
             if let inset = reference.inset { pad.publishInset(inset) }
             pad.publish(WindowSample(time:now, meters:run.position, lateral:offsetCM / -100,
-                                     aspect:windowAspect, epoch:epoch, speed:active ? run.speed : 0, style:style))
+                                     aspect:windowAspect, epoch:epoch, speed:active ? run.speed : 0, style:style, lighting:UInt8(lighting.code)))
             lastSent = now
         }
         displayMeters = pad.display(at:now)?.meters ?? run.position
@@ -252,6 +255,26 @@ private struct Cab: View {
                 Text("直線運転  /  1,000 m").bold().lineLimit(1)
                 Spacer()
                 Menu {
+                    Picker("時刻",selection:Binding(get:{lighting.hour},set:{ hour in
+                        lightCode = 16*lighting.sky + (CabLighting.hours.firstIndex(of:hour) ?? 0)
+                        focused = true
+                    })) {
+                        ForEach(CabLighting.hours.sorted(),id:\.self) { hour in
+                            Text(String(format:"%02d:00",hour)).tag(hour)
+                        }
+                    }
+                    Picker("天候",selection:Binding(get:{lighting.sky},set:{ sky in
+                        lightCode = 16*sky + lighting.code%16
+                        focused = true
+                    })) {
+                        ForEach(CabLighting.weather.indices,id:\.self) { i in
+                            Text(CabLighting.weather[i]).tag(i)
+                        }
+                    }
+                } label: {
+                    Text(String(format:"%02d:00 ",lighting.hour) + CabLighting.weather[lighting.sky])
+                }.fixedSize().help("時刻と天候")
+                Menu {
                     Button("運転室を見学…") {
                         if active { togglePause() }
                         showInterior = true
@@ -311,7 +334,7 @@ private struct Cab: View {
                 ZStack(alignment:.top) {
                     TrackSurface(reference:reference, meters:pad.phase == .driving ? displayMeters : run.position,
                                  lateral:offsetCM / -100, scale:geo.size.height/front,
-                                 console:Console(run:run,cars:formation.cars(run.profile)), errorMessage:$errorMessage)
+                                 lighting:lighting, console:Console(run:run,cars:formation.cars(run.profile)), errorMessage:$errorMessage)
                         .allowsHitTesting(false)
                     Color.clear.frame(height:front)
                         .onGeometryChange(for: Double.self) { Double($0.size.width / max(1,$0.size.height)) } action: {

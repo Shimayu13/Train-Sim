@@ -5,8 +5,10 @@ public enum CabStyle: UInt8, Sendable { case e231, e233, e235 }
 public struct WindowSample: Sendable {
     public let time, meters, lateral, aspect, epoch: Double
     public let speed: Double
+    public let lighting: UInt8
     public let style: CabStyle
-    public init(time: Double, meters: Double, lateral: Double, aspect: Double, epoch: Double, speed: Double = 0, style: CabStyle = .e233) {
+    public init(time: Double, meters: Double, lateral: Double, aspect: Double, epoch: Double, speed: Double = 0, style: CabStyle = .e233, lighting: UInt8 = 0) {
+        self.lighting = lighting & 63
         self.style = style
         self.speed = speed
         self.time = time
@@ -22,17 +24,17 @@ public struct WindowSample: Sendable {
         for number in [time, meters, lateral, aspect, epoch, speed] {
             withUnsafeBytes(of: number.bitPattern.littleEndian) { data.append(contentsOf: $0) }
         }
-        data.append(style.rawValue)
+        data.append(style.rawValue | (lighting << 2))
         return data
     }
 
     init?(packet: Data) {
-        guard packet.count == Self.packetSize, let style = CabStyle(rawValue:packet[49]) else { return nil }
+        guard packet.count == Self.packetSize, let style = CabStyle(rawValue:packet[49] & 3) else { return nil }
         func field(_ i: Int) -> Double {
             let raw = packet.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1+i*8, as: UInt64.self) }
             return Double(bitPattern: UInt64(littleEndian: raw))
         }
-        self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style)
+        self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style, lighting:packet[49] >> 2)
         guard (0...150).contains(speed), time.isFinite, epoch.isFinite, (0...2000).contains(meters),
               (-2...2).contains(lateral), (0.01...100).contains(aspect) else { return nil }
     }
@@ -59,12 +61,12 @@ struct WindowBuffer {
             let f = (cursor-a.time)/(b.time-a.time)
             return WindowSample(time:cursor, meters:a.meters + f*(b.meters-a.meters),
                                 lateral:b.lateral, aspect:b.aspect, epoch:b.epoch,
-                                speed:a.speed + f*(b.speed-a.speed), style:b.style)
+                                speed:a.speed + f*(b.speed-a.speed), style:b.style, lighting:b.lighting)
         }
         // Bound prediction to the display clock, never the physics clock.
         return WindowSample(time:cursor, meters:last.meters + last.speed * (cursor-last.time),
                             lateral:last.lateral, aspect:last.aspect, epoch:last.epoch,
-                            speed:last.speed, style:last.style)
+                            speed:last.speed, style:last.style, lighting:last.lighting)
     }
 }
 
@@ -84,7 +86,7 @@ struct ViewMotion {
             position = max(prior.meters, predicted + error * (1 - exp(-dt / 0.085)))
         }
         previous = WindowSample(time:frame.time, meters:position, lateral:frame.lateral,
-                                aspect:frame.aspect, epoch:frame.epoch, speed:frame.speed, style:frame.style)
+                                aspect:frame.aspect, epoch:frame.epoch, speed:frame.speed, style:frame.style, lighting:frame.lighting)
         return position
     }
 }

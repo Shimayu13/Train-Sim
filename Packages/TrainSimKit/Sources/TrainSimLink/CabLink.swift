@@ -270,7 +270,7 @@ import Observation
             return
         case (false,.driving,.window):
             if offset == nil { offset = sample.time - now }
-            if geometry?.aspect != sample.aspect || geometry?.style != sample.style || geometry?.lateral != sample.lateral {
+            if geometry?.lighting != sample.lighting || geometry?.aspect != sample.aspect || geometry?.style != sample.style || geometry?.lateral != sample.lateral {
                 geometry = sample
             }
             buffer.append(sample)

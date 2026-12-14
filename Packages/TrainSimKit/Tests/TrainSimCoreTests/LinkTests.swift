@@ -276,3 +276,18 @@ import SwiftUI
         else { #expect(widths[0] < widths[1]) }
     }
 }
+
+@Test func viewportLightingRoundTrip() throws {
+    for style in [CabStyle.e231,.e233,.e235] {
+        for code in UInt8(0)...63 {
+            let frame = WindowSample(time:1,meters:20,lateral:-0.65,aspect:2,epoch:1,style:style,lighting:code)
+            let bytes = frame.packet(5)
+            #expect(bytes.count == 50)
+            let received = try #require(WindowSample(packet:bytes))
+            #expect(received.lighting == code && received.style == style)
+            var buffer = WindowBuffer()
+            buffer.append(received)
+            #expect(buffer.display(at:1.15)?.lighting == code)
+        }
+    }
+}

@@ -63,9 +63,17 @@ public final class PracticeView: MTKView {
     private var lcd: (any MTLTexture)?
     private var step: Float = 0
     private var scaleY: Float = 1
-    public func configureCab(_ style: CabShell.WindowStyle, step: Int = 0,
+    private var sun = CabLighting().sun
+    private var shadowDirty = true
+    private var shadowMap: (any MTLTexture)?
+    private var shadowPipeline: (any MTLRenderPipelineState)?
+    public func configureCab(_ style: CabShell.WindowStyle, lighting: CabLighting = CabLighting(), step: Int = 0,
                              scale: Double = 1, display: CGImage? = nil) throws {
         guard let gpu = device else { return }
+        if mesh?.style != style || sun != lighting.sun || self.step != Float(step) {
+            shadowDirty = true
+            sun = lighting.sun
+        }
         if mesh?.style != style { mesh = try CabMesh(style,gpu:gpu) }
         self.step = Float(step)
         scaleY = Float(scale)
@@ -120,6 +128,15 @@ public final class PracticeView: MTKView {
         sky = try pipeline("sky")
         track = try pipeline("track")
         cab = try pipeline("cab")
+        let shadow = MTLRenderPipelineDescriptor()
+        shadow.depthAttachmentPixelFormat = .depth32Float
+        shadow.vertexFunction = library.makeFunction(name:"sunVertex")
+        shadowPipeline = try gpu.makeRenderPipelineState(descriptor:shadow)
+        let map = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.depth32Float,width:1536,height:1536,mipmapped:false)
+        map.storageMode = .private
+        map.usage = [.renderTarget,.shaderRead]
+        shadowMap = gpu.makeTexture(descriptor:map)
+        guard shadowMap != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         let pixel = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
         lcd = gpu.makeTexture(descriptor:pixel)
         var dark: UInt32 = 0xff21140d
@@ -147,7 +164,27 @@ public final class PracticeView: MTKView {
     public override func draw(_ rect: CGRect) {
         guard let sky, let track, let command = queue?.makeCommandBuffer(),
               let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
-              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let shadowMap else { return }
+        if shadowDirty, let mesh, let shadowPipeline {
+            let caster = MTLRenderPassDescriptor()
+            caster.depthAttachment.texture = shadowMap
+            caster.depthAttachment.loadAction = .clear
+            caster.depthAttachment.clearDepth = 1
+            caster.depthAttachment.storeAction = .store
+            guard let light = command.makeRenderCommandEncoder(descriptor:caster) else { return }
+            light.setRenderPipelineState(shadowPipeline)
+            light.setDepthStencilState(depth)
+            light.setVertexBuffer(mesh.data,offset:16,index:1)
+            light.setVertexBytes(&sun,length:16,index:2)
+            light.setVertexBytes(&step,length:4,index:3)
+            light.drawIndexedPrimitives(type:.triangle,indexCount:mesh.count,indexType:.uint32,
+                                        indexBuffer:mesh.data,indexBufferOffset:mesh.indexOffset)
+            light.endEncoding()
+            shadowDirty = false
+        }
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.setFragmentBytes(&sun,length:16,index:0)
+        encoder.setFragmentTexture(shadowMap,index:1)
         encoder.setDepthStencilState(depth)
         var mapping = projection.transform
         // Extend the Mac frustum down across the desk, keeping the top edge fixed.

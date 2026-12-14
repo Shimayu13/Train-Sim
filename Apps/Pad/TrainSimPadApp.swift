@@ -241,7 +241,7 @@ private struct SideSurface: UIViewRepresentable {
         case .e233: .e233
         case .e235: .e235
         }
-        do { try view.configureCab(style) }
+        do { try view.configureCab(style,lighting:CabLighting(Int(frame.lighting))) }
         catch {
             let message = error.localizedDescription
             Task { @MainActor in self.error = message }
