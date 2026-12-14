@@ -64,6 +64,7 @@ public final class PracticeView: MTKView {
     private var step: Float = 0
     private var scaleY: Float = 1
     private var sun = CabLighting().sun
+    private var wetScene: (any MTLTexture)?
     private var exteriorMap: (any MTLTexture)?
     private var exteriorPipeline, glass: (any MTLRenderPipelineState)?
     private var casters: (any MTLBuffer)?
@@ -140,11 +141,6 @@ public final class PracticeView: MTKView {
         sky = try pipeline("sky")
         track = try pipeline("track")
         cab = try pipeline("cab")
-        let color = descriptor.colorAttachments[0]!
-        color.isBlendingEnabled = true
-        color.sourceRGBBlendFactor = .sourceAlpha
-        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         glass = try pipeline("glass")
         let shadow = MTLRenderPipelineDescriptor()
         shadow.depthAttachmentPixelFormat = .depth32Float
@@ -230,7 +226,26 @@ public final class PracticeView: MTKView {
             light.endEncoding()
             shadowDirty = false
         }
-        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        // Only rain needs a readable copy of the scenery, before drawing the cab.
+        var sceneryPass = pass
+        if sun.w == 2, let target = pass.colorAttachments[0].texture {
+            if wetScene?.width != target.width || wetScene?.height != target.height {
+                let spec = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:colorPixelFormat,
+                    width:target.width,height:target.height,mipmapped:false)
+                spec.storageMode = .private
+                spec.usage = [.shaderRead,.renderTarget]
+                wetScene = target.device.makeTexture(descriptor:spec)
+            }
+            if let wetScene {
+                sceneryPass = MTLRenderPassDescriptor()
+                sceneryPass.colorAttachments[0].texture = wetScene
+                sceneryPass.colorAttachments[0].storeAction = .store
+                sceneryPass.depthAttachment.texture = pass.depthAttachment.texture
+                sceneryPass.depthAttachment.loadAction = .clear
+                sceneryPass.depthAttachment.clearDepth = 1
+            }
+        } else { wetScene = nil }
+        guard var encoder = command.makeRenderCommandEncoder(descriptor:sceneryPass) else { return }
         encoder.setFragmentBytes(&sun,length:16,index:0)
         encoder.setFragmentTexture(shadowMap,index:1)
         encoder.setDepthStencilState(depth)
@@ -248,7 +263,16 @@ public final class PracticeView: MTKView {
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(buffer, offset: 0, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 36, instanceCount: count)
-        if let glass, sun.w == 2 {
+        if let glass, let wetScene {
+            encoder.endEncoding()
+            guard let composite = command.makeRenderCommandEncoder(descriptor:pass) else { return }
+            encoder = composite
+            encoder.setDepthStencilState(depth)
+            encoder.setVertexBytes(&camera,length:16,index:0)
+            encoder.setVertexBytes(&mapping,length:16,index:2)
+            encoder.setFragmentBytes(&sun,length:16,index:0)
+            encoder.setFragmentTexture(shadowMap,index:1)
+            encoder.setFragmentTexture(wetScene,index:3)
             var phase = Float((glassClock?(now) ?? now).truncatingRemainder(dividingBy:120))
             encoder.setRenderPipelineState(glass)
             encoder.setFragmentBytes(&phase,length:4,index:1)

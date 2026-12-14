@@ -235,25 +235,44 @@ float segmentDistance(float2 p,float2 a,float2 b) {
     float2 axis=b-a;
     return length(p-a-axis*saturate(dot(p-a,axis)/dot(axis,axis)));
 }
-float4 drops(float2 p,float grid,float time,float since,float day) {
+// A sliding bead collects a smaller pinned bead on contact. Keep the
+// combined volume (r^3) and use the surface slope for refraction.
+float3 bead(float2 q,float radius,float aa) {
+    float2 u=q/max(radius,.001);
+    float coverage=1-smoothstep(radius-aa,radius+aa,length(q));
+    return float3(clamp(u,-1.,1.),coverage);
+}
+float3 drops(float2 p,float grid,float time,float since) {
     float2 cell=p*grid;
     float3 rnd=dropHash(floor(cell));
     float age=fract(time*(.25+floor(rnd.z*3)*.25)+rnd.x);
-    float2 q=fract(cell)-(.21+.58*rnd.xy);
-    q.y+=.16*smoothstep(.51,.97,age);
-    q.y*=.82;
-    float radius=(.045+.13*rnd.z)*smoothstep(.0,.16,age);
-    float r=length(q);
-    float aa=clamp(fwidth(r)*.5,.015,.12);
-    float coverage=(1-smoothstep(radius-aa,radius+aa,r))*smoothstep(0.,.09,age)
-                   *(1-smoothstep(.90,1.,age))*smoothstep(.04,.26,since-.88*rnd.y);
-    float2 u=q/max(radius,.01);
-    float glint=1-smoothstep(.12,.62,length(u-float2(-.25,.44)));
-    float brightness=.055+.80*glint+.55*smoothstep(.18,.86,-u.y);
-    return float4(float3(.88,.95,1)*brightness*(.39+.61*day),coverage*.79);
+    float2 q=fract(cell)-float2(.19+.62*rnd.x,.31+.15*rnd.y);
+    float aa=clamp(.48*max(length(dfdx(cell)),length(dfdy(cell))),.012,.18);
+    float grow=smoothstep(.0,.14,age);
+    float r=(.027+.065*rnd.z)*grow;
+    float small=.68*r*step(.46,rnd.y);
+    float dx=(rnd.x-.5)*.052;
+    float fall=.36*smoothstep(.17,.97,age);
+    float separation=length(float2(dx,.25-fall));
+    float join=small>0 ? 1-smoothstep(.55,1.12,separation/max(r+small,.001)) : 0;
+    if(fall>.25 && small>0) join=1;
+    float volume=r*r*r+join*small*small*small;
+    float merged=pow(volume,1./3.);
+    float2 moving=q-float2(dx*join*.25,.25-fall-.095*join*smoothstep(.64,1.,age));
+    moving.y*=1-.19*join;
+    float3 result=bead(moving,merged,aa);
+    if(small>0 && join<1) {
+        float3 pinned=bead(q-float2(dx,0),small*(1-join),aa);
+        pinned.z*=1-join;
+        result=mix(result,pinned,pinned.z/max(.001,result.z+pinned.z));
+        result.z=max(result.z,pinned.z);
+    }
+    result.z*=smoothstep(.0,.08,age)*(1-smoothstep(.91,1.,age))*smoothstep(.04,.26,since-.88*rnd.y);
+    return result;
 }
 fragment float4 glassFragment(SkyVertex in [[stage_in]],constant float4 &sun [[buffer(0)]],
-                              constant float &time [[buffer(1)]],constant float4 &camera [[buffer(2)]]) {
+                              constant float &time [[buffer(1)]],constant float4 &camera [[buffer(2)]],
+                              texture2d<float> scenery [[texture(3)]]) {
     float2 slope=float2(in.uv.x,(in.uv.y+.12)/camera.w)/cabFocal(camera.x);
     float2 p=float2(camera.x,1.6)+1.52*slope;
     float since=3;
@@ -278,7 +297,20 @@ fragment float4 glassFragment(SkyVertex in [[stage_in]],constant float4 &sun [[b
             since=2*min(fract(phase-hit),fract(phase+hit));
         }
     }
-    float4 a=drops(p,19,time,since,day);
-    float4 b=drops(p+4.32,41,time,since,day);
-    return a.a>b.a ? a : b;
+    float3 a=drops(p,22,time,since);
+    float3 b=drops(p+4.32,46,time,since);
+    float3 drop=a.z>b.z ? a : b;
+    constexpr sampler lens(filter::linear,address::clamp_to_edge);
+    float2 size=float2(scenery.get_width(),scenery.get_height());
+    float2 uv=in.position.xy/size;
+    float3 base=scenery.sample(lens,uv).rgb;
+    if(drop.z<.001) return float4(base,1);
+    float2 normal=drop.xy;
+    float bend=(a.z>b.z ? .012 : .006)*(1+.48*dot(normal,normal));
+    float2 offset=normal*float2(-1,1)*bend*size.y/size;
+    float3 refracted=scenery.sample(lens,uv+offset).rgb;
+    float glint=1-smoothstep(.06,.48,length(normal-float2(-.28,.43)));
+    float rim=smoothstep(.5,1.,length(normal));
+    float3 water=refracted*(.97-.45*rim)+float3(.82,.94,1)*(.49*glint+.15*saturate(-normal.y))*(.33+.67*day);
+    return float4(mix(base,water,drop.z),1);
 }

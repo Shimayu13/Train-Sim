@@ -3,6 +3,7 @@ import TrainSimLink
 import Combine
 import SwiftUI
 import TrainSimDrive
+import TrainSimSound
 import TrainSimGraphics
 import TrainSimViewModel3D
 
@@ -68,6 +69,9 @@ private struct TrackSurface: NSViewRepresentable {
 
 private struct Cab: View {
     @AppStorage("cabOffsetCM") private var offsetCM = 65.0
+    @State private var rainAudio = RainAudio()
+    @State private var audioUnavailable = false
+    @AppStorage("rainSoundEnabled") private var rainSoundEnabled = true
     @AppStorage("cabLightCode") private var lightCode = 0
     private var lighting: CabLighting { CabLighting(lightCode) }
     @State private var formation = Formation.main
@@ -255,6 +259,9 @@ private struct Cab: View {
                 Text("直線運転  /  1,000 m").bold().lineLimit(1)
                 Spacer()
                 Menu {
+                    Toggle("雨音・ワイパー音",isOn:$rainSoundEnabled)
+                    if audioUnavailable { Text("音声出力を開始できません") }
+                    Divider()
                     Picker("時刻",selection:Binding(get:{lighting.hour},set:{ hour in
                         lightCode = 16*lighting.sky + (CabLighting.hours.firstIndex(of:hour) ?? 0)
                         focused = true
@@ -380,6 +387,13 @@ private struct Cab: View {
             InteriorPreview(profile:run.profile)
         }
         .onAppear { focused = true }
+        .onChange(of:lighting.sky == 2 && rainSoundEnabled,initial:true) { _, enabled in
+            audioUnavailable = false
+            if enabled {
+                do { try rainAudio.start() }
+                catch { audioUnavailable = true }
+            } else { rainAudio.stop() }
+        }
         .onKeyPress(phases: .down) { key in
             guard key.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
             switch key.key {
@@ -408,7 +422,7 @@ private struct Cab: View {
         .onChange(of:pad.phase) { _,phase in if phase != .driving && link.photographing { targets(false) } }
         .onChange(of:link.phase) { _,phase in if phase != .driving && pad.photographing { targets(false) } }
         .onChange(of:pad.guidesVisible) { _,visible in guide = visible }
-        .onDisappear { link.close(); pad.close() }
+        .onDisappear { rainAudio.stop(); link.close(); pad.close() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             if active {
                 pauseReason = "運転画面を離れたため一時停止"
