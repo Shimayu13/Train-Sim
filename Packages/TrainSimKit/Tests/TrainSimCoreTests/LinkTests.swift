@@ -110,7 +110,7 @@ import TrainSimViewModel3D
     }
     let frame = try #require(buffer.display(at:4.5/30))
     #expect(abs(frame.meters-2.5) < 0.0001)
-    #expect(buffer.display(at:0.25) == nil)
+    #expect(buffer.display(at:0.39) == nil)
     buffer.append(WindowSample(time:0.26,meters:0,lateral:-0.65,aspect:2,epoch:1))
     #expect(buffer.display(at:0.26)?.meters == 0)
     #expect(WindowSample(packet:Data([5])) == nil)
@@ -164,4 +164,29 @@ import TrainSimViewModel3D
     try await wait { display.phase == .idle }
     phone.request(-1)
     try await wait { phone.step == -1 && host.step == -1 }
+}
+
+@Test func movingWindowDuringDelay() throws {
+    var buffer = WindowBuffer()
+    var motion = ViewMotion()
+    let start = WindowSample(time:1,meters:30,lateral:-0.65,aspect:2,epoch:0,speed:20,style:.e235)
+    let received = try #require(WindowSample(packet:start.packet(5)))
+    #expect(received.style == .e235 && received.speed == 20)
+    buffer.append(received)
+    var previous = 30.0
+    for i in 5...13 {
+        let time = 1 + Double(i)/60
+        let frame = try #require(buffer.display(at:time))
+        let position = motion.follow(frame,now:time)
+        #expect(abs(position - previous - 20.0/60) < 0.0001)
+        previous = position
+    }
+    buffer.append(WindowSample(time:1.22,meters:34.3,lateral:-0.65,aspect:2,epoch:0,speed:20))
+    let recovery = try #require(buffer.display(at:1.23))
+    let resumed = motion.follow(recovery,now:1.23)
+    #expect(resumed > previous && resumed - previous < 0.3)
+    #expect(buffer.display(at:1.47) == nil)
+    buffer.append(WindowSample(time:1.5,meters:0,lateral:-0.65,aspect:2,epoch:1))
+    let stopped = try #require(buffer.display(at:1.65))
+    #expect(motion.follow(stopped,now:1.65) == 0)
 }

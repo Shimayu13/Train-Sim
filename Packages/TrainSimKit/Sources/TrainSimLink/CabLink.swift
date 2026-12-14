@@ -26,7 +26,14 @@ import Observation
     private static let service = "_trainsim._tcp"
     nonisolated static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
     private let viewport: Bool
-    private var buffer = WindowBuffer()
+    @ObservationIgnored private var buffer = WindowBuffer()
+    @ObservationIgnored private var motion = ViewMotion()
+    public private(set) var geometry: WindowSample?
+
+    public func renderPosition(at time: Double) -> Double? {
+        guard let frame = display(at:time) else { return nil }
+        return motion.follow(frame, now:time)
+    }
     private var offset: Double?
     private var bestRTT = Double.infinity
     private var ping: Double?
@@ -53,8 +60,8 @@ import Observation
 
     private func parameters() -> NWParameters {
         let tls = NWProtocolTLS.Options()
-        let key = Array((viewport ? "window-"+code : code).utf8).withUnsafeBytes { DispatchData(bytes:$0) }
-        let identity = Array((viewport ? "TrainSim-Pad-v1" : "TrainSim-M2-v1").utf8).withUnsafeBytes { DispatchData(bytes:$0) }
+        let key = Array((viewport ? "window2-"+code : code).utf8).withUnsafeBytes { DispatchData(bytes:$0) }
+        let identity = Array((viewport ? "TrainSim-Pad-v2" : "TrainSim-M2-v1").utf8).withUnsafeBytes { DispatchData(bytes:$0) }
         sec_protocol_options_add_pre_shared_key(tls.securityProtocolOptions,key as __DispatchData,identity as __DispatchData)
         sec_protocol_options_append_tls_ciphersuite(tls.securityProtocolOptions,tls_ciphersuite_t(rawValue:0x00A8)!)
         let tcp = NWProtocolTCP.Options()
@@ -202,6 +209,9 @@ import Observation
             send(.pulse)
         case (false,.driving,.window):
             if offset == nil { offset = sample.time - now }
+            if geometry?.aspect != sample.aspect || geometry?.style != sample.style || geometry?.lateral != sample.lateral {
+                geometry = sample
+            }
             buffer.append(sample)
             return
         case (_,.driving,.pulse):
@@ -222,7 +232,7 @@ import Observation
     }
 
     private func read(_ connection: NWConnection) {
-        let length = viewport ? 41 : 2
+        let length = viewport ? WindowSample.packetSize : 2
         connection.receive(minimumIncompleteLength:length,maximumLength:length) { [weak self,weak connection] data,_,done,error in
             Task { @MainActor in
                 guard let self, let connection, self.socket === connection else { return }
@@ -271,6 +281,8 @@ import Observation
 
     public func close(_ reason: String = "") {
         buffer = WindowBuffer()
+        geometry = nil
+        motion = ViewMotion()
         bestRTT = .infinity
         offset = nil
         ping = nil

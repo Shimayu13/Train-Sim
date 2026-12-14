@@ -64,6 +64,7 @@ public final class PracticeView: MTKView {
     private var queue: (any MTLCommandQueue)?
     private var buffer: (any MTLBuffer)?
     private var count = 0
+    public var positionAtDraw: (@MainActor (Double) -> Double?)?
     public var projection = WindowProjection() {
         didSet { if projection != oldValue { invalidateFrame() } }
     }
@@ -126,6 +127,7 @@ public final class PracticeView: MTKView {
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.setRenderPipelineState(track)
         let aspect = Float(drawableSize.width / max(1, drawableSize.height)) * mapping.y / mapping.x
+        if let position = positionAtDraw?(ProcessInfo.processInfo.systemUptime) { meters = position }
         var camera = SIMD4(eye.position(frontMeters: meters), aspect)
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(buffer, offset: 0, index: 1)

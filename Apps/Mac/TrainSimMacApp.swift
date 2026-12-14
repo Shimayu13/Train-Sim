@@ -113,8 +113,9 @@ private struct Cab: View {
         guard pad.phase == .driving else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastSent >= 0.030 {
+            let style: CabStyle = switch run.profile { case .e231: .e231; case .e233: .e233; case .e235: .e235 }
             pad.publish(WindowSample(time:now, meters:run.position, lateral:offsetCM / -100,
-                                     aspect:windowAspect, epoch:epoch))
+                                     aspect:windowAspect, epoch:epoch, speed:active ? run.speed : 0, style:style))
             lastSent = now
         }
         displayMeters = pad.display(at:now)?.meters ?? run.position
