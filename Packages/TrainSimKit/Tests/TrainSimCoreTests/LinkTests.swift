@@ -140,6 +140,8 @@ import TrainSimViewModel3D
     host.approve()
     display.approve()
     try await wait { phone.phase == .driving && pad.phase == .driving }
+    display.publishInset(0.075)
+    try await wait { pad.screenInset == 0.075 }
     host.targets(true)
     display.targets(true)
     try await wait { phone.photographing && pad.photographing }
@@ -243,4 +245,34 @@ import SwiftUI
     #expect(abs(result.ratio-0.75)<0.02)
     #expect(abs(result.horizon-314.0/670)<0.02)
     #expect(abs(result.gap-0.04)<0.02)
+}
+
+@Test func alignedTopEdges() {
+    for inset in [0.0, 45.0/700, 0.14] {
+        let base = CabAlignment(width:528,height:375,ratio:528.0/700,gap:0.04,aspect:700.0/228,horizon:0.5)
+        let plane = CabAlignment(width:528,height:375,ratio:base.ratio,gap:base.gap,aspect:base.aspect,
+                                 horizon:base.topAlignedHorizon(inset:inset))
+        #expect(abs(plane.roofY-inset*700) < 0.001)
+        #expect(abs(plane.deskY-inset*700-228) < 0.001)
+        #expect(abs(plane.topAlignedRatio(deskY:plane.deskY,inset:inset)-base.ratio) < 0.001)
+    }
+}
+
+@Test func cabPlanPerspective() {
+    for offset in [0.0,-0.45,-0.65,-0.85] {
+        let plan = CabPlan(eyeX:offset,aspect:3)
+        #expect(abs((plan.sideFront-plan.mullion)-(plan.mullion-plan.sideRear)) < 1e-9)
+        #expect(plan.pillarRear > plan.sideFront && plan.pillarRear < plan.windscreen)
+        var widths: [Double] = []
+        for wall in [-plan.wall,plan.wall] {
+            let front = plan.project(x:wall,height:0.216,depth:plan.sideFront)
+            let bar = plan.project(x:wall,height:0.216,depth:plan.mullion)
+            let sill = plan.project(x:wall,height:-0.247,depth:plan.mullion)
+            widths.append(abs(bar.x-front.x))
+            #expect(bar.x == sill.x)
+            #expect(abs((front.y-280)*(bar.x-700)-(bar.y-280)*(front.x-700)) < 0.000001)
+        }
+        if offset == 0 { #expect(abs(widths[0]-widths[1]) < 0.000001) }
+        else { #expect(widths[0] < widths[1]) }
+    }
 }

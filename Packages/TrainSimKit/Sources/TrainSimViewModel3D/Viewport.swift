@@ -45,6 +45,12 @@ public struct CabAlignment: Sendable {
         self.aspect = max(0.1,aspect)
         self.horizon = horizon
     }
+    public func topAlignedHorizon(inset:Double) -> Double {
+        (inset * frontWidth + 0.56 * frontHeight) / height
+    }
+    public func topAlignedRatio(deskY:Double, inset:Double) -> Double {
+        min(2.5,max(0.2,width * (inset + 1/aspect) / max(1,deskY)))
+    }
     public var frontWidth: Double { width / ratio }
     public var frontHeight: Double { frontWidth / aspect }
     public var bezel: Double { gap * frontWidth }
@@ -57,5 +63,27 @@ public struct CabAlignment: Sendable {
     public func projection(right: Bool) -> WindowProjection {
         WindowProjection(right:right, widthRatio:Float(ratio), gapRatio:Float(gap),
                          horizon:Float(horizon), mainAspect:Float(aspect), padAspect:Float(width/height))
+    }
+}
+
+/// Provisional interior dimensions (m), relative to the eye along the track.
+/// The planar projection uses the same 1.35 focal coefficient as trackVertex.
+public struct CabPlan: Sendable {
+    public let eyeX, aspect: Double
+    public let wall = 1.35
+    public let windscreen = 1.52
+    public let sideFront = 1.28
+    public var mullion: Double { (sideRear + sideFront) / 2 }
+    public var sealX: Double { wall - 0.05 }
+    public var pillarRear: Double { sideFront + 0.044 }
+    public let sideRear = 0.24
+    public init(eyeX: Double, aspect: Double) {
+        self.eyeX = eyeX
+        self.aspect = aspect
+    }
+
+    public func project(x: Double, height: Double, depth: Double) -> SIMD2<Double> {
+        let focal = 1.35 / depth
+        return [700 + 700*focal*(x-eyeX), 280 - 250*focal*aspect*height]
     }
 }

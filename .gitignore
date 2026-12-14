@@ -17,3 +17,4 @@ Config/Local.xcconfig
 *.ipa
 *.dSYM/
 *.blend[0-9]*
+Tools/__pycache__/

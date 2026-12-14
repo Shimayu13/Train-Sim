@@ -15,13 +15,29 @@ struct TrainSimMacApp: App {
     }
 }
 
+@MainActor private final class ScreenReference {
+    weak var view: NSView?
+    var inset: Double? {
+        guard let view, let window = view.window, let screen = window.screen else { return nil }
+        let rect = window.convertToScreen(view.convert(view.bounds,to:nil))
+        guard rect.width > 0 else { return nil }
+        return max(0,screen.frame.maxY-rect.maxY)/rect.width
+    }
+}
+
 private struct TrackSurface: NSViewRepresentable {
+    let reference: ScreenReference
     let meters: Double
     let lateral: Double
+    let scale: Double
+    let console: Console
+    final class Coordinator { var key = "" }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     @Binding var errorMessage: String?
 
     func makeNSView(context: Context) -> PracticeView {
         let view = PracticeView(frame: .zero, device: nil)
+        reference.view = view
         do { try view.prepare(target: PracticeRun.target) }
         catch {
             let message = String(describing: error)
@@ -35,6 +51,17 @@ private struct TrackSurface: NSViewRepresentable {
             view.eye = CabEye(lateralMeters: Float(lateral))
         }
         view.meters = meters
+        let run = console.run
+        let key = "\(run.profile)-\(run.tick/3)-\(run.step)-\(console.cars.count)"
+        let changed = context.coordinator.key != key
+        do {
+            try view.configureCab(console.style, step:run.step, scale:scale,
+                                  display:changed ? console.image() : nil)
+            context.coordinator.key = key
+        } catch {
+            let message = error.localizedDescription
+            Task { @MainActor in errorMessage = message }
+        }
     }
 }
 
@@ -44,6 +71,8 @@ private struct Cab: View {
     @State private var link = CabLink()
     @State private var pad = CabLink(viewport: true)
     @State private var guide = false
+    @State private var reference = ScreenReference()
+    @State private var showInterior = false
     @State private var windowAspect = 2.0
     @State private var epoch = 0.0
     @State private var lastSent = 0.0
@@ -115,6 +144,7 @@ private struct Cab: View {
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastSent >= 0.030 {
             let style: CabStyle = switch run.profile { case .e231: .e231; case .e233: .e233; case .e235: .e235 }
+            if let inset = reference.inset { pad.publishInset(inset) }
             pad.publish(WindowSample(time:now, meters:run.position, lateral:offsetCM / -100,
                                      aspect:windowAspect, epoch:epoch, speed:active ? run.speed : 0, style:style))
             lastSent = now
@@ -222,6 +252,11 @@ private struct Cab: View {
                 Text("直線運転  /  1,000 m").bold().lineLimit(1)
                 Spacer()
                 Menu {
+                    Button("運転室を見学…") {
+                        if active { togglePause() }
+                        showInterior = true
+                    }
+                    Divider()
                     ForEach([0, 45, 55, 65, 75, 85], id: \.self) { cm in
                         Button(cm == 0 ? "車体中央" : "左へ " + String(cm) + " cm") {
                             offsetCM = Double(cm)
@@ -271,14 +306,17 @@ private struct Cab: View {
                 }
             }.padding(.horizontal, 20).padding(.vertical, 12)
             GeometryReader { geo in
-                let height = min(geo.size.height * 0.43, geo.size.width * 310 / 1400)
-                VStack(spacing: 0) {
-                    TrackSurface(meters: pad.phase == .driving ? displayMeters : run.position, lateral: offsetCM / -100, errorMessage: $errorMessage)
+                let height = CabShell.consoleHeight(width:geo.size.width, availableHeight:geo.size.height)
+                let front = max(1,geo.size.height-height)
+                ZStack(alignment:.top) {
+                    TrackSurface(reference:reference, meters:pad.phase == .driving ? displayMeters : run.position,
+                                 lateral:offsetCM / -100, scale:geo.size.height/front,
+                                 console:Console(run:run,cars:formation.cars(run.profile)), errorMessage:$errorMessage)
                         .allowsHitTesting(false)
+                    Color.clear.frame(height:front)
                         .onGeometryChange(for: Double.self) { Double($0.size.width / max(1,$0.size.height)) } action: {
                             windowAspect = $0
                         }
-                        .overlay { Windshield(profile: run.profile).allowsHitTesting(false) }
                         .overlay {
                             if guide && pad.phase == .driving {
                                 Canvas { context, size in
@@ -300,8 +338,6 @@ private struct Cab: View {
                         }
                         .overlay { overlay }
                         .overlay { if pad.photographing { AlignmentTargets(pad:false) } }
-                    Console(run: run, cars: formation.cars(run.profile))
-                        .frame(height: height)
                 }
             }
             .overlay {
@@ -317,6 +353,9 @@ private struct Cab: View {
         .background(Color(red: 0.055, green: 0.084, blue: 0.12))
         .preferredColorScheme(.dark)
         .focusable().focused($focused).focusEffectDisabled()
+        .sheet(isPresented:$showInterior,onDismiss:{ focused = true }) {
+            InteriorPreview(profile:run.profile)
+        }
         .onAppear { focused = true }
         .onKeyPress(phases: .down) { key in
             guard key.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
@@ -356,138 +395,70 @@ private struct Cab: View {
     }
 }
 
-// Coordinates are in design points. The glazing stretches independently of the instruments.
-private struct Paint {
-    var g: GraphicsContext
-    func color(_ rgb: Int) -> Color {
-        Color(red: Double(rgb >> 16)/255, green: Double(rgb >> 8 & 255)/255, blue: Double(rgb & 255)/255)
-    }
-    func fill(_ path: Path, _ palette: [Int]) {
-        let b = path.boundingRect
-        if palette.count == 1 { g.fill(path, with: .color(color(palette[0]))) }
-        else {
-            g.fill(path, with: .linearGradient(Gradient(colors: palette.map(color)),
-                startPoint: CGPoint(x:b.midX,y:b.minY), endPoint: CGPoint(x:b.midX,y:b.maxY)))
+private struct InteriorPreview: View {
+    let profile: TrainProfile
+    @State private var driver = true
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let style: CabShell.WindowStyle = switch profile {
+        case .e231: .e231
+        case .e233: .e233
+        case .e235: .e235
         }
-    }
-    func box(_ x: Double,_ y: Double,_ w: Double,_ h: Double,_ colors: [Int],_ r: Double = 0) {
-        fill(Path(roundedRect: CGRect(x:x,y:y,width:w,height:h), cornerRadius:r),colors)
-    }
-    func disc(_ x: Double,_ y: Double,_ r: Double,_ colors: [Int]) {
-        fill(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),colors)
-    }
-    func shape(_ xy: [Double],_ colors: [Int]) {
-        var p = Path()
-        p.addLines(stride(from:0,to:xy.count,by:2).map { CGPoint(x:xy[$0],y:xy[$0+1]) })
-        p.closeSubpath()
-        fill(p,colors)
-    }
-    func label(_ s: String,_ x: Double,_ y: Double,_ size: Double,_ ink: Int = 0xf2f7ff) {
-        g.draw(Text(s).font(.system(size:size,weight:.semibold,design:.monospaced))
-            .foregroundColor(color(ink)), at:CGPoint(x:x,y:y))
+        VStack(spacing:12) {
+            HStack {
+                Text(profile.rawValue).bold()
+                Spacer()
+                Picker("視点",selection:$driver) {
+                    Text("客室側").tag(false)
+                    Text("運転席").tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width:200)
+                Spacer()
+                Button("閉じる") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            if let image = CabShell.interior(style:style,driver:driver) {
+                Image(decorative:image,scale:1).resizable().scaledToFit()
+            } else {
+                Text("運転室の画像を読み込めませんでした")
+            }
+            Text("停車時の内装見本です。計器は見学用の固定表示です。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(16).frame(width:900)
     }
 }
 
-private struct Windshield: View {
-    let profile: TrainProfile
-    var body: some View {
-        Canvas { context, size in
-            context.scaleBy(x:size.width/1400,y:size.height/500)
-            let p = Paint(g:context)
-            switch profile {
-            case .e231:
-                p.shape([0,0,289,0,289,500,111,500,111,135,0,111],[0x343d42,0x12181a])
-                p.shape([125,86,277,80,277,500,125,500],[0x777977,0xd4d2c8,0x858585])
-                p.shape([151,119,160,119,160,500,151,500],[0x444a50])
-                p.box(154,178,103,84,[0xc7c7be,0x767b80],4)
-                p.box(164,193,81,5,[0x41474a])
-            case .e233:
-                p.shape([0,0,327,0,369,500,176,500,146,174,128,149,0,110],[0x687581,0x0b1017,0x151a21])
-                p.shape([174,72,321,88,364,500,210,500],[0x434851,0xbecbd3,0x657583])
-                p.shape([230,97,305,105,341,500,264,500],[0x747983,0xd7dce1,0x9faab7])
-            case .e235:
-                var frame = Path()
-                frame.addLines([.zero,CGPoint(x:328,y:0),CGPoint(x:328,y:500),CGPoint(x:166,y:500),CGPoint(x:166,y:212)])
-                frame.addQuadCurve(to:CGPoint(x:105,y:144),control:CGPoint(x:163,y:156))
-                frame.addLine(to:CGPoint(x:0,y:120))
-                frame.closeSubpath()
-                p.fill(frame,[0x263036,0x090f16])
-                p.shape([190,82,318,75,318,500,190,500],[0x525f69,0xb0c2cc,0x647a86])
-                p.shape([246,105,304,98,304,500,246,500],[0x9ca9af,0xe0e6ea,0xa0acb4])
-            }
-            p.shape([0,0,1400,0,1400,112,1280,97,325,88,0,38],[0x545960,0xb3bdc5,0x363f4a])
-            p.shape([0,29,271,105,275,142,0,75],[0xa5a9af,0x484f56])
-            let trim = [0x22262b,0x757983,0x393e46,0x151920]
-            p.box(266,-8,1036,50,trim,9)
-            p.box(282,39,987,32,trim,5)
-            p.box(307,71,938,16,[0x242830,0x88868a])
-            for x in [316.0,1230.0] {
-                let end = profile == .e233 ? (x < 600 ? x+19 : x-19) : x
-                p.shape([x,71,x+9,71,end+9,314,end,314],[0x191c21,0x696874])
-                p.box(end-4,310,18,7,trim)
-                p.disc(x+12,25,4,[0xc1c9cd,0x25272a])
-            }
-            p.shape([387,226,393,226,406,482,400,482],[0x444952,0x11161a])
-            p.shape([397,392,406,390,480,500,471,500],[0x191f27])
-            p.box(394,351,12,52,trim,3)
-            p.shape([0,468,181,416,232,423,234,500,0,500],[0xc4cdd3,0x52606e])
-        }
-    }
-}
+private typealias Paint = CabPaint
 
 private struct Console: View {
     let run: PracticeRun
     let cars: [Formation.Car]
-    var body: some View {
-        Canvas { context, size in
-            let scale = min(size.width/1400,size.height/310)
-            context.translateBy(x:(size.width-1400*scale)/2,y:0)
-            context.scaleBy(x:scale,y:scale)
-            let p = Paint(g:context)
-            housing(p)
-            cluster(p)
-            monitors(p)
-            deck(p)
+    var style: CabShell.WindowStyle {
+        switch run.profile {
+        case .e231: .e231
+        case .e233: .e233
+        case .e235: .e235
         }
-        .background(LinearGradient(colors:[Color(white:0.1),Color(white:0.46)],startPoint:.top,endPoint:.bottom))
     }
 
-    private let rubber = [0x101419,0x465361,0x141b22,0x05080d]
-    private let metal = [0x667480,0xe3eaec,0x909eac,0x48535b]
-    private func housing(_ p: Paint) {
-        p.shape(run.profile == .e233 ? [174,0,1130,0,1400,23,1400,225,110,225] : [150,0,1390,0,1390,225,150,225],[0x78848b,0x070c11,0x272d34,0x525960])
-        p.shape(run.profile == .e233 ? [185,12,1120,12,1400,35,1400,213,130,213] : [162,12,1378,12,1378,213,162,213],[0x05080b,0x34393f,0x484c50])
-        for x in [408.0,752,1052,1356] {
-            for y in [23.0,196] {
-                p.disc(x,y,4,metal)
-                p.box(x-2,y-1,4,2,[0x1a222b])
-            }
-        }
-        p.box(478,22,81,175,[0x0c0e11,0x5b6064],5)
-        for (y,c) in [(52.0,[0xff8881,0xcb1323,0x610513]),(100,rubber),(158,[0xfffecc,0xdaca88])] {
-            let r = y > 120 ? 23.0 : 16.0
-            p.disc(518,y,r+4,[0x040608,0x858990])
-            p.disc(518,y,r,c)
-        }
-        p.label("緊急",518,52,10)
-        p.box(512,90,12,19,metal,4)
-        p.box(909,21,87,174,rubber,5)
-        p.box(916,28,73,157,[0x606970,0x383d43],3)
-        p.box(922,34,61,53,[0xad1823,0x690a10])
-        p.disc(952,60,23,metal)
-        p.disc(952,60,19,rubber)
-        p.disc(952,60,6,[0xc92924])
-        for i in 0..<6 {
-            for j in 0..<8 {
-                let x = Double(i)*6, y = Double(j)*6
-                p.disc(857+x,84+y,1.9,[0x0a0e12])
-                p.disc(937+x,102+y,1.8,[0x101316])
-            }
-        }
-        p.disc(930,164,4,[0xc1f697])
-        p.box(1006,25,50,167,[0x080a0e,0x202126],3)
-        p.box(1019,81,24,77,[0x050709])
-        p.box(1019,76,24,7,metal)
+    func image() -> CGImage? {
+        let renderer = ImageRenderer(content:self)
+        renderer.scale = 2
+        return renderer.cgImage
+    }
+
+    var body: some View {
+        Canvas { context, _ in
+            var left = context
+            left.translateBy(x:-206,y:-26)
+            cluster(Paint(g:left))
+            var middle = context
+            middle.translateBy(x:246-586,y:-26)
+            monitors(Paint(g:middle))
+            context.translateBy(x:492,y:0)
+            status(Paint(g:context))
+        }.frame(width:738,height:168)
     }
 
     private func gauge(_ p: Paint, _ x: Double, _ y: Double, _ r: Double,
@@ -529,9 +500,7 @@ private struct Console: View {
     }
 
     private func cluster(_ p: Paint) {
-        p.shape(run.profile == .e233 ? [207,15,471,15,458,202,156,202] : [179,15,466,15,466,202,179,202],[0x040608,0x131922,0x63717a])
-        p.box(202,20,255,180,[0x020508,0x151c26],5)
-        p.box(209,27,241,166,[0x303e49])
+        p.box(206,26,246,168,[0x303e49])
         gauge(p,234,56,17,110/150,["0","50","100","150"],"V")
         gauge(p,284,56,17,0.75,["0",".5","1","1.5","2"],"kV")
         p.box(311,27,139,55,[0x344359,0x253346],3)
@@ -585,7 +554,6 @@ private struct Console: View {
     }
 
     private func monitors(_ p: Paint) {
-        p.box(579,19,260,182,[0x05080b,0x1b2127,0x090e14],5)
         p.box(586,26,246,168,[0x535153])
         p.label(run.profile == .e235 ? "INTEROS" : "TIMS",617,37,11,0xaee3a4)
         p.label(String(format:"%02d:%02d:%02d",run.tick/216000,run.tick/3600%60,run.tick/60%60),702,37,12)
@@ -629,56 +597,22 @@ private struct Console: View {
             p.label(title,left+28,180,10,i == 1 ? 0xbcffac : 0xffffff)
         }
 
-        p.shape(run.profile == .e233 ? [1080,25,1374,44,1398,210,1068,201] : [1078,25,1374,25,1374,201,1078,201],[0x05070a,0x202930,0x080b0e])
-        p.box(1094,49,266,142,[0x192e51,0x354a6c])
+    }
+
+    private func status(_ p: Paint) {
+        p.box(0,0,246,168,[0x192e51,0x354a6c])
         let states = [("力行",run.step>0),("惰行",run.step==0 && run.speed>0),
                       ("制動",run.step<0),("停止",run.speed==0),("走行",run.speed>0),
                       ("加速",run.acceleration>0),("減速",run.acceleration<0),
                       ("手前",run.remaining>25),("範囲",abs(run.remaining)<=25),("通過",run.remaining < -25)]
         for (i,item) in states.enumerated() {
-            let x = 1118+Double(i%5)*46, y = i<5 ? 56.0 : 110.0
+            let x = 10+Double(i%5)*46, y = i<5 ? 12.0 : 70.0
             p.box(x,y,42,51,[item.1 ? 0xbbe989 : 0x15233d])
             p.label(item.0.map(String.init).joined(separator:"\n"),x+21,y+25,15,item.1 ? 0x192c28 : 0xaabbd1)
         }
-        p.label(run.stoppedTicks > 0 ? "停止確認中" : run.profile.rawValue,1227,176,14)
+        p.label(run.stoppedTicks > 0 ? "停止確認中" : run.profile.rawValue,123,147,14)
     }
 
-    private func deck(_ p: Paint) {
-        p.shape([0,211,1400,201,1400,310,0,310],[0x697782,0xc1ccd3,0xe0e4e4,0x77828e])
-        p.shape([149,220,453,216,412,287,64,287],[0x111921,0x36414c])
-        p.shape([316,222,389,222,347,284,268,284],[0x070b0f])
-        for i in -8...5 {
-            let n = Double(i+8)
-            p.box(363-n*3,223+n*4.3,21,3,[i == run.step ? 0xffffff : i < 0 ? 0xbb4d31 : i == 0 ? 0x859294 : 0x409165])
-        }
-        p.box(188,231,12,38,rubber,3)
-        p.disc(194,229,13,rubber)
-        let x = 312-Double(run.step)*3, y = 222+Double(run.step)*2.7
-        p.shape([289,273,308,273,x+11,y,x-10,y],[0x262d34,0xeee4ce,0x848383])
-        p.box(x-28,y-18,73,27,rubber,7)
-        p.disc(x+43,y-6,9,metal)
-        p.label(run.notch.label,246,254,19)
-        for x in [532.0,646,1000,1055] {
-            p.disc(x,251,14,metal)
-            p.disc(x,251,9,x == 532 ? [0xffde83,0xb98838] : rubber)
-        }
-        p.box(731,222,206,39,[0x666c73,0xe2ecf1],4)
-        p.box(738,227,192,27,[0x162331,0x53667a])
-        p.box(802,234,36,40,rubber,4)
-        p.box(741,222,157,28,rubber,9)
-        for i in 0..<4 {
-            let x = 953+Double(i)*32
-            p.box(x,212,21,20,[0x17212a])
-            p.box(x+4,202,12,25,rubber,4)
-        }
-        p.box(23,281,897,60,rubber,18)
-        p.shape([1107,205,1254,205,1400,299,1236,299],[0x656e78,0xcdd2d3,0x636b74])
-        for i in 0..<14 {
-            p.disc(1320+Double(i)*2,265+Double(i)*4,6,rubber)
-        }
-        p.shape([1102,208,1111,193,1185,198,1317,251,1313,276,1259,269,1243,247,1156,222,1123,224],
-                [0xe6e6de,0x8b9191,0xd3d7d2,0x575e64])
-    }
 }
 
 private struct PairingCard: View {

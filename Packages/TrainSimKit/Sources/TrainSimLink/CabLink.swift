@@ -216,7 +216,20 @@ import Observation
         socket?.send(content:packet,completion:.idempotent)
     }
 
-    private enum Kind: UInt8 { case ready, command, accepted, pulse, echo, window, hold, resume, synchronized, guideOn, guideOff, marksOn, marksOff, measure }
+    public private(set) var screenInset: Double?
+
+    /// Distance from the display top to the windshield, in Mac viewport widths.
+    public func publishInset(_ inset: Double) {
+        guard host, viewport, phase == .driving, inset != screenInset,
+              (0...4).contains(inset), let socket else { return }
+        screenInset = inset
+        var data = Data([Kind.inset.rawValue])
+        withUnsafeBytes(of:inset.bitPattern.littleEndian) { data.append(contentsOf:$0) }
+        data.append(Data(count:WindowSample.packetSize-data.count))
+        socket.send(content:data,completion:.idempotent)
+    }
+
+    private enum Kind: UInt8 { case ready, command, accepted, pulse, echo, window, hold, resume, synchronized, guideOn, guideOff, marksOn, marksOff, measure, inset }
     private func send(_ kind: Kind,_ value: Int = 0) {
         if viewport {
             let now = ProcessInfo.processInfo.systemUptime
@@ -232,6 +245,12 @@ import Observation
     }
 
     private func receiveWindow(_ data: Data) {
+        if !host, phase == .driving, data.first == Kind.inset.rawValue {
+            let bits = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset:1,as:UInt64.self) }
+            let value = Double(bitPattern:UInt64(littleEndian:bits))
+            if (0...4).contains(value) { screenInset = value }
+            return
+        }
         if !host, phase == .driving && photographing, data.first == Kind.measure.rawValue {
             alignment = PhotoAlignment(bytes:Array(data.dropFirst().prefix(6)))
             return
@@ -340,6 +359,7 @@ import Observation
         alignment = nil
         parts.removeAll()
         guidesVisible = false
+        screenInset = nil
         geometry = nil
         motion = ViewMotion()
         bestRTT = .infinity

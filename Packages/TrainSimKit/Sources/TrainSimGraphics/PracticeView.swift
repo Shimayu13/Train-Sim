@@ -59,7 +59,30 @@ private func scenery(target: Float) -> [TrackBox] {
 
 @MainActor
 public final class PracticeView: MTKView {
-    private var sky, track: (any MTLRenderPipelineState)?
+    private var mesh: CabMesh?
+    private var lcd: (any MTLTexture)?
+    private var step: Float = 0
+    private var scaleY: Float = 1
+    public func configureCab(_ style: CabShell.WindowStyle, step: Int = 0,
+                             scale: Double = 1, display: CGImage? = nil) throws {
+        guard let gpu = device else { return }
+        if mesh?.style != style { mesh = try CabMesh(style,gpu:gpu) }
+        self.step = Float(step)
+        scaleY = Float(scale)
+        if let display {
+            let w = display.width, h = display.height
+            let spec = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:w,height:h,mipmapped:false)
+            guard let bitmap = CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
+                                         space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let data = bitmap.data, let texture = gpu.makeTexture(descriptor:spec)
+            else { throw CocoaError(.fileReadUnknown) }
+            bitmap.draw(display,in:CGRect(x:0,y:0,width:w,height:h))
+            texture.replace(region:MTLRegionMake2D(0,0,w,h),mipmapLevel:0,withBytes:data,bytesPerRow:w*4)
+            lcd = texture
+        }
+        invalidateFrame()
+    }
+    private var sky, track, cab: (any MTLRenderPipelineState)?
     private var depth: (any MTLDepthStencilState)?
     private var queue: (any MTLCommandQueue)?
     private var buffer: (any MTLBuffer)?
@@ -96,6 +119,11 @@ public final class PracticeView: MTKView {
         }
         sky = try pipeline("sky")
         track = try pipeline("track")
+        cab = try pipeline("cab")
+        let pixel = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
+        lcd = gpu.makeTexture(descriptor:pixel)
+        var dark: UInt32 = 0xff21140d
+        lcd?.replace(region:MTLRegionMake2D(0,0,1,1),mipmapLevel:0,withBytes:&dark,bytesPerRow:4)
         let test = MTLDepthStencilDescriptor()
         test.depthCompareFunction = .less
         test.isDepthWriteEnabled = true
@@ -122,6 +150,9 @@ public final class PracticeView: MTKView {
               let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setDepthStencilState(depth)
         var mapping = projection.transform
+        // Extend the Mac frustum down across the desk, keeping the top edge fixed.
+        mapping.y *= scaleY
+        mapping.w -= scaleY - 1
         encoder.setVertexBytes(&mapping, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.setRenderPipelineState(sky)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -132,6 +163,14 @@ public final class PracticeView: MTKView {
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(buffer, offset: 0, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 36, instanceCount: count)
+        if let mesh, let cab, let lcd {
+            encoder.setRenderPipelineState(cab)
+            encoder.setVertexBuffer(mesh.data,offset:16,index:1)
+            encoder.setVertexBytes(&step,length:4,index:3)
+            encoder.setFragmentTexture(lcd,index:0)
+            encoder.drawIndexedPrimitives(type:.triangle,indexCount:mesh.count,indexType:.uint32,
+                                          indexBuffer:mesh.data,indexBufferOffset:mesh.indexOffset)
+        }
         encoder.endEncoding()
         command.present(drawable)
         command.commit()
