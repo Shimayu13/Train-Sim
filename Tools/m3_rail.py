@@ -21,7 +21,7 @@ def fields(data):
         if t==0: v=uint(it)
         else:v=bytes(next(it) for _ in range(uint(it) if t==2 else {1:8,5:4}[t]))
         yield k>>3,v
-def read(path,y):
+def read(path,y,tile_x=58168):
     for k,l in fields(path.read_bytes()):
         if k!=3:continue
         d=dict(fields(l))
@@ -34,7 +34,7 @@ def read(path,y):
                 for _ in range(cmd>>3):
                     a,b=next(g),next(g)
                     x+=(a>>1)^-(a&1); z+=(b>>1)^-(b&1)
-                    lon=(58168+x/d[5])/65536*360-180
+                    lon=(tile_x+x/d[5])/65536*360-180
                     lat=math.degrees(math.atan(math.sinh(math.pi*(1-2*(y+z/d[5])/65536))))
                     line.append((round((lon-139.531)*90900,2),round((lat-35.354)*110950,2)))
             yield line

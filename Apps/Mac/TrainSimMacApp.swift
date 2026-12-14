@@ -10,7 +10,7 @@ import TrainSimViewModel3D
 @main
 struct TrainSimMacApp: App {
     var body: some Scene {
-        Window("Train-Sim  •  大船発・戸塚方面 試走", id: "practice") {
+        Window("Train-Sim  •  大船 → 戸塚", id: "practice") {
             Cab().frame(minWidth: 780, minHeight: 530)
         }.defaultSize(width: 1160, height: 740)
     }
@@ -257,7 +257,7 @@ private struct Cab: View {
             HStack {
                 Text("M3").bold().foregroundStyle(accent)
                 padControls
-                Text("大船発  1 km試走").bold().lineLimit(1)
+                Text("大船 → 戸塚  5.35 km").bold().lineLimit(1)
                 Spacer()
                 Menu {
                     Toggle("走行音（試作）",isOn:$runningSound)
@@ -606,8 +606,8 @@ private struct Console: View {
         p.label("大船発",683,58,10)
         p.label(String(format:"%.3f km",run.position/1000),782,58,11)
         p.box(587,68,244,58,[0x818d9e])
-        p.label("停止目標",617,79,10)
-        p.label("起点",808,79,10)
+        p.label("戸塚",617,79,10)
+        p.label("大船",808,79,10)
         p.box(606,94,202,2,[0x659761])
         let x = 808-202*min(1,max(0,run.position/PracticeRun.target))
         p.shape([x-6,95,x,90,x+5,90,x+5,100,x,100],[0x9ce6ff])

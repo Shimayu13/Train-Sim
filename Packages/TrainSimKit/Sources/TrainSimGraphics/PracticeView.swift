@@ -7,13 +7,19 @@ private struct OfunaPack {
     let photos: [any MTLTexture]
     let mesh: any MTLBuffer
     let count, casterCount: Int
+    let starts: [Int]
+    func visible(_ meters: Float, shadows: Bool) -> Range<Int> {
+        let i = max(0,min(57,Int(meters/100)))
+        let base = shadows ? 0 : 59
+        return starts[base+max(0,i-4)]..<starts[base+min(58,i+8)]
+    }
 
     init(gpu: any MTLDevice) throws {
         guard let url = Bundle.module.url(forResource:"Ofuna",withExtension:"m3pack") else {
             throw CocoaError(.fileNoSuchFile)
         }
         let data = try Data(contentsOf:url,options:.mappedIfSafe)
-        guard data.count >= 16, data.prefix(4) == Data("M3A2".utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        guard data.count >= 16, data.prefix(4) == Data("M3A3".utf8) else { throw CocoaError(.fileReadCorruptFile) }
         func word(_ i:Int) -> Int {
             data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset:4*i,as:UInt32.self).littleEndian) }
         }
@@ -21,9 +27,16 @@ private struct OfunaPack {
         casterCount = word(2)
         count = casterCount + word(3)
         let offset = 16 + 16*n
-        guard n >= 1052, data.count == offset+count*16, count%3==0, casterCount%3==0 else {
+        guard n >= 5500, data.count == offset+count*16+118*4, count%3==0, casterCount%3==0 else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        let table = (0..<118).map { word((data.count/4)-118+$0) }
+        guard table[0]==0, table[58]==casterCount, table[59]==casterCount,
+              table.last==count, table.allSatisfy({$0%3==0}),
+              zip(table,table.dropFirst()).allSatisfy({$0 <= $1}) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        starts = table
         points = data.withUnsafeBytes { raw in
             (0..<n).map { raw.loadUnaligned(fromByteOffset:16+16*$0,as:SIMD4<Float>.self) }
         }
@@ -215,7 +228,8 @@ public final class PracticeView: MTKView {
                 light.setVertexBuffer(route.mesh,offset:0,index:1)
                 light.setVertexBytes(&skyLight,length:16,index:2)
                 light.setVertexBytes(&pose,length:16,index:3)
-                light.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:route.casterCount)
+                let range = route.visible(z,shadows:true)
+                light.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
             }
             light.endEncoding()
             lastShadowZ = z
@@ -276,7 +290,10 @@ public final class PracticeView: MTKView {
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(route.mesh,offset:0,index:1)
         encoder.setVertexBytes(&pose,length:16,index:4)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount:route.count)
+        for shadows in [true,false] {
+            let range = route.visible(z,shadows:shadows)
+            encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
+        }
         if let glass, let wetScene {
             encoder.endEncoding()
             guard let composite = command.makeRenderCommandEncoder(descriptor:pass) else { return }

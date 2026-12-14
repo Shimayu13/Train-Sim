@@ -5,16 +5,16 @@ import Synchronization
 final class RunningMix: Sendable {
     private let state = Atomic<UInt64>(0)
     func set(meters:Double,speed:Double,step:Int,series:Int,rain:Bool) {
-        let s = UInt64(max(0,min(2000,meters))*1000)
+        let s = UInt64(max(0,min(6000,meters))*1000)
         let v = UInt64(max(0,min(150,speed))*1000)
         let handle = UInt64(max(0,min(13,step+8)))
         let model = UInt64(max(0,min(2,series)))
-        state.store(s | (v<<22) | (handle<<40) | (model<<44) | (rain ? 1<<46 : 0),ordering:.relaxed)
+        state.store(s | (v<<23) | (handle<<41) | (model<<45) | (rain ? 1<<47 : 0),ordering:.relaxed)
     }
     func read() -> RunningFrame {
         let x = state.load(ordering:.relaxed)
-        return RunningFrame(position:Double(x & 0x3fffff)/1000, speed:Float((x>>22)&0x3ffff)/1000,
-                            step:Int((x>>40)&15)-8, series:Int((x>>44)&3),rain:x>>46 != 0)
+        return RunningFrame(position:Double(x & 0x7fffff)/1000, speed:Float((x>>23)&0x3ffff)/1000,
+                            step:Int((x>>41)&15)-8, series:Int((x>>45)&3),rain:x>>47 != 0)
     }
 }
 

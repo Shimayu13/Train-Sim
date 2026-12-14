@@ -52,3 +52,11 @@ import Testing
     #expect(voice.block(mix.read(),frames:512) == 0)
     #expect(mix.read().rain)
 }
+
+@Test func runningMixNearTotsuka() {
+    let mix = RunningMix()
+    mix.set(meters:5350.125,speed:12.5,step:-7,series:2,rain:true)
+    let frame = mix.read()
+    #expect(frame.position == 5350.125 && frame.speed == 12.5)
+    #expect(frame.step == -7 && frame.series == 2 && frame.rain)
+}

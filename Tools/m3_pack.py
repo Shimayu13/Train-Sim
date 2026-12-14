@@ -68,19 +68,28 @@ def route():
     for t,k in [(0,2),(1,8),(1,3),(1,0),(2,14)]:
         for x,y in reversed(tiles[t][k]):
             if not points or y>points[-1][1]:points.append((x,y))
+    # Northbound RailCL fragments, ordered by tile and feature index.
+    for y,keys in [(25876,[1]),(25875,[4,3]),(25874,[2,0]),(25873,[1,0]),
+                   (25872,[0]),(25871,[1,0]),(25870,[2,0]),(25869,[11,10,3,2]),(25868,[1])]:
+        x=58168 if y>=25875 else 58169
+        name=f'{y}.pbf' if x==58168 else f'{x}-{y}.pbf'
+        pieces=list(read(folder/'north'/name,y,x))
+        for k in keys:
+            for a,b in sorted(pieces[k],key=lambda v:v[1]):
+                if b>points[-1][1]+.5:points.append((a,b))
     pts=np.array(points)
     d=np.r_[0,np.cumsum(np.linalg.norm(np.diff(pts,axis=0),axis=1))]
     d-=np.interp(0,pts[:,1],d)
     print("LENGTH",d[-1])
     d-=145  # estimated north end of platform, relative to the M3 map origin
     # Continue the last tangent only in the scenery beyond the playable km.
-    assert d[-1]>1050
+    assert d[-1]>5700
     if d[0]>-330:
         pts=np.vstack([pts[0]+(pts[1]-pts[0])*(-331-d[0])/(d[1]-d[0]),pts])
         d=np.r_[-331,d]
-    pts=np.vstack([pts,pts[-1]+(pts[-1]-pts[-2])*(1201-d[-1])/(d[-1]-d[-2])])
-    d=np.r_[d,1201]
-    curve=np.stack([np.interp(np.arange(-330,1201),d,z) for z in pts.T],axis=1)
+
+
+    curve=np.stack([np.interp(np.arange(-330,5731),d,z) for z in pts.T],axis=1)
     return np.stack([np.convolve(z,np.hanning(61)/30,'valid') for z in curve.T],axis=1)
 # Station coordinates relative to the western RailCL reference. Blend the
 # departure road back toward the through pair, preserving arc-length sampling.
@@ -88,7 +97,11 @@ def ease(distance,start,end):
     t=np.clip((distance-start)/(end-start),0,1)
     return t*t*(3-2*t)
 reference=route()
-stations=np.arange(-300,1171)
+stations=np.arange(-300,5701)
+# Suppress kinks at tile and railway-group boundaries north of Kasama.
+kernel=np.hanning(171)
+filtered=np.column_stack([np.convolve(np.pad(a,85,mode='edge'),kernel/kernel.sum(),'valid') for a in reference.T])
+reference+=(filtered-reference)*(ease(stations,900,1150)*(1-ease(stations,5500,5610)))[:,None]
 direction=np.gradient(reference,axis=0)
 direction/=np.linalg.norm(direction,axis=1)[:,None]
 shift=15.6-11.5*ease(stations,0,365)
@@ -96,14 +109,28 @@ path=reference+shift[:,None]*direction[:,::-1]*[1,-1]
 length=np.r_[0,np.cumsum(np.linalg.norm(np.diff(path,axis=0),axis=1))]
 length-=length[300]
 corridor=np.column_stack([np.interp(stations,length,a) for a in path.T])
-assert np.allclose(np.linalg.norm(np.diff(corridor[250:1301],axis=0),axis=1),1,atol=.002)
+assert np.allclose(np.linalg.norm(np.diff(corridor[250:5801],axis=0),axis=1),1,atol=.002)
 
 # Eight roads around four canopy footprints. Distances are estimates in metres.
 roads=(-11.2,0,4.4,15.6,20,31.2,35.6,46.8)
 open_line=(-8.4,0,4.4,9,13.4,18,22.4,27)
 def lateral(x,s):
     t=max(0,min(1,(s-84)/330))
-    return x+(open_line[roads.index(x)]-x)*t*t*(3-2*t)
+    i=roads.index(x)
+    offset=x+(open_line[i]-x)*t*t*(3-2*t)
+    u=max(0,min(1,(s-4570)/400))
+    arrival=(-12,0,4.4,16.4,21,25.5,30,34.5)
+    if i>=6:
+        # Two yard roads converge with their neighbours north of the throat.
+        merge=max(0,min(1,(s-480)/290))
+        offset-=9*merge*merge*(3-2*merge)
+    return offset+(arrival[i]-offset)*u*u*(3-2*u)
+
+def active(s):
+    return roads if s<770 else roads[:6]
+
+def river(s):
+    return -33-50*(1-ease(s,288,550))-44*ease(s,1350,1656)
 
 line=corridor[250:]
 # Engine coordinates (east, up, north). Split the caster prefix from low geometry.
@@ -116,12 +143,12 @@ def emit(dst,points,color,kind=0):
     for x,y,z in points:dst.extend(vertex.pack(x,y,z,color|(kind<<24)))
 count=0
 photos={}
-for f in sorted(folder.glob('14115-*.b3dm'))+sorted((folder/'lod2').glob('*.b3dm')):
+for f in sorted((folder/'north').glob('*.b3dm'))+sorted(folder.glob('14115-*.b3dm'))+sorted((folder/'lod2').glob('*.b3dm')):
     for pos,ids,faces,uv,lod in decode(f):
         xyz=(pos-origin)@axes.T
         # Flatten terrain for M3, retaining the individual LOD1 heights.
         delta=xyz[:,0]-np.interp(xyz[:,1],corridor[:,1],corridor[:,0])
-        keep=(abs(delta)<285)&(xyz[:,1]>-140)&(xyz[:,1]<1220)
+        keep=(abs(delta)<285)&(xyz[:,1]>-140)&(xyz[:,1]<5800)
         keep &= (lod[ids]==(2 if uv is not None else 1))
         batches=np.unique(ids[keep])
         # A station roof can span the entire corridor without a vertex inside it.
@@ -134,6 +161,8 @@ for f in sorted(folder.glob('14115-*.b3dm'))+sorted((folder/'lod2').glob('*.b3dm
         edge=np.full(len(lod),-np.inf)
         np.maximum.at(edge,ids,52-20*ease(distance,84,414))
         bad=np.flatnonzero((hi>-15)&(lo<edge))
+        on_water=(distance>288)&(distance<1656)&(abs(delta-river(distance))<16)
+        bad=np.union1d(bad,ids[on_water])
         for j in np.intersect1d(batches,bad):
             print('EXCLUDED',f.stem,j,round(lo[j]),round(hi[j]))
         used=np.isin(ids,np.setdiff1d(batches,bad))
@@ -157,10 +186,10 @@ for f in sorted(folder.glob('14115-*.b3dm'))+sorted((folder/'lod2').glob('*.b3dm
         tris=xyz[selected]
         normals=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])
         normals/=np.maximum(.00001,np.linalg.norm(normals,axis=1))[:,None]
-        for tri,n in zip(tris,normals):
+        for tri,n,building in zip(tris,normals,ids[selected[:,0]]):
             roof=abs(n[2])>.7
             palette=[0xd9d3c8,0xc5c6c2,0xdadad6,0xb4a491,0xa6aeb3]
-            rgb=0x697684 if roof else palette[int(tri[0,0]+tri[0,1])%5]
+            rgb=0x697684 if roof else palette[int(building)%5]
             emit(casters,tri[:,[0,2,1]],shade(rgb,.82+.17*n[0]+.10*n[1]),0 if roof else 1)
 tangent=np.gradient(line,axis=0)
 tangent/=np.linalg.norm(tangent,axis=1)[:,None]
@@ -184,27 +213,28 @@ def beam(x,y,s,w,h,end,col,ex=None,ey=None,kind=0):
     if end-s<2:
         quad(dst,*a,shade(col,.86),kind)
         quad(dst,*b,shade(col,.86),kind)
-quad(ground,(-800,-.45,-600),(800,-.45,-600),(800,-.45,1700),(-800,-.45,1700),0x798364,2)
+for z in range(-300,6100,100):
+    quad(ground,(-900,-.45,z),(1200,-.45,z),(1200,-.45,z+100),(-900,-.45,z+100),0x797f60,2)
 def along(x,y,s,w,h,end,col,dx=0,**kwargs):
     beam(lateral(x,s)+dx,y,s,w,h,end,col,ex=lateral(x,end)+dx,**kwargs)
 
-for s in range(-40,1160,4):
-    for x in roads:
-        along(x,-.295,s,3.48,.29,s+4,0xaca396,kind=2)
+for s in range(-40,5680,4):
+    for x in active(s):
+        along(x,-.295,s,3.48,.29,s+4,0x917564,kind=2)
         for side in (-.567,.567):
             along(x,-.085,s,.112,.122,s+4,0x80593b,side)
             along(x,-.013,s,.067,.035,s+4,0xe2e2db,side)
-    for x,dx in [(roads[0],-3.1),(roads[-1],3.1)]:
+    for x,dx in [(roads[0],-3.1),(active(s)[-1],3.1)]:
         along(x,.26,s,.13,1.41,s+4,0x9b9e9b,dx)
         along(x,1,s,.18,.08,s+4,0xdddcd7,dx)
-for s in np.arange(-38,1158,.625):
-    for road in roads:
+for s in np.arange(-38,5678,.625):
+    for road in active(s):
         x=lateral(road,s)
-        quad(ground,point(x-1.12,-.143,s),point(x+1.12,-.143,s),point(x+1.12,-.143,s+.22),point(x-1.12,-.143,s+.22),0xaaa69e)
+        quad(ground,point(x-1.12,-.143,s),point(x+1.12,-.143,s),point(x+1.12,-.143,s+.22),point(x-1.12,-.143,s+.22),0x98887c)
     for r in [-.567,.567]:
         beam(r,-.13,s,.26,.026,s+.21,0x52473d)
-for s in range(-30,1130,40):
-    left,right=lateral(roads[0],s)-2.7,lateral(roads[-1],s)+2.7
+for s in range(-30,5650,40):
+    left,right=lateral(roads[0],s)-2.7,lateral(active(s)[-1],s)+2.7
     for x in [left,right,(lateral(roads[4],s)+lateral(roads[5],s))/2]:
         beam(x,3.65,s,.24,8.2,s+.24,0x777e7d)
         beam(x,.05,s-.09,.44,1,s+.34,0xb0afaa)
@@ -217,7 +247,7 @@ for s in range(-30,1130,40):
     if 10<=s<130 or 250<=s<490:
         beam(-2.45,3.6,s,.24,8,s+.24,0x939590)
         beam(-2.45,.05,s-.09,.45,1,s+.34,0xbab9af)
-    for x in roads:
+    for x in active(s):
         along(x,6.7,s,.08,1,s+.1,0x444645)
         for j in range(4):along(x,6.96+.055*j,s-.02,.17,.03,s+.13,0xe1ddd1)
         for j in range(8):
@@ -248,7 +278,7 @@ def turnout(d):
     return lateral(roads[0],d)*(1-ease(d,16,236))
 for z in range(16,236,2):
     a,b=turnout(z),turnout(z+2)
-    beam(a,-.30,z,3.4,.28,z+2,0xaca396,ex=b,kind=2)
+    beam(a,-.30,z,3.4,.28,z+2,0x917564,ex=b,kind=2)
     for side in (-.567,.567):
         beam(a+side,-.058,z,.09,.13,z+2,0x8c796a,ex=b+side)
     if -9<a<-2:
@@ -263,12 +293,113 @@ for z in (164,170.9):
         beam(x,10.18,z,.07,1.2,z+.07,0x879493)
 for x in (-15,49):
     beam(x,4,165,1.18,9,170,0xaaa9a1)
-for z in [120,380,660,850,950,1000]:
+# Totsuka paired islands, central bridge concourse and entrance stairs.
+for x in (-6,10.4):
+    for z in range(5032,5368,4):
+        beam(x,.33,z,8.7,1.52,z+4,0x96918a)
+        for sign in (-1,1):
+            beam(x+sign*4.23,1.11,z,.22,.04,z+4,0xe6e2db)
+            beam(x+sign*3.77,1.11,z,.36,.045,z+4,0xf6bf42)
+        if 5052<=z<5344:
+            beam(x,5.04,z,9,.18,z+4,0xaeb6b7)
+            beam(x,4.83,z,8.9,.24,z+.17,0x677173)
+            for sign in (-1,1):
+                beam(x+sign*4.4,4.96,z,.17,.3,z+4,0x487a71)
+                beam(x+sign*2.9,4.82,z+.45,.16,.08,z+3.6,0xfffbe1,kind=3)
+            if z%8==0:
+                beam(x,2.94,z,.42,3.8,z+.4,0xe7e6db)
+                beam(x,3.34,z-.03,.45,.37,z+.45,0x35856e)
+                beam(x,4.18,z-.1,2.8,.54,z+.06,0xf5f6ee)
+                beam(x,4.04,z-.12,2.8,.1,z-.1,0x29965a)
+    for z in [5120,5256]:
+        for j in range(27):
+            beam(x,1.1+j*.105,z+j*.36,3.5,.23+j*.21,z+j*.36+.36,0xb8b7b4)
+beam(4,10,5190,68,5.2,5248,0xb2aaa1)
+beam(4,12.8,5189,69,.46,5249,0xd0d2ce)
+for x in range(-28,37,3):
+    beam(x,10.1,5189.85,2.68,2.15,5190,0x415768)
+for x in (-6,10.4,31):
+    for z in range(5192,5248,12):beam(x,3.6,z,1.1,7.8,z+1.2,0x92928d)
+
+# Kashio river, retaining walls and bank-side road.
+for z in range(288,1656,4):
+    a,b=river(z),river(z+4)
+    beam(a,-.411,z,27,.05,z+4,0x324e51,ex=b)
+    for side in (-14,14):
+        beam(a+side,.12,z,.78,1.13,z+4,0x777872,ex=b+side)
+        beam(a+side,.74,z,.85,.12,z+4,0xc6c5bd,ex=b+side)
+    beam(a-19,-.36,z,9,.15,z+4,0x616366,ex=b-19)
+    beam(a-19,-.27,z,.14,.02,z+2,0xf3ebcd,ex=(a+b)/2-19)
+# Curved steel ribs of the pedestrian crossing.
+for z in (164,170.9):
+    for i in range(32):
+        x=-15+2*i
+        def arch(u):return 10.6+4.7*(1-((u-17)/32)**2)
+        y,h=arch(x),arch(x+2)
+        quad(casters,point(x,y,z),point(x+2,h,z),point(x+2,h+.2,z),point(x,y+.2,z),0xb8c5c8)
+        beam(x,(y+10)/2,z,.1,y-10,z+.1,0xb1bdbd)
+# Kasama bridge, elevated road and subsequent overpasses (approximate chainages).
+for side in (-1,1):
+    for i in range(32):
+        def ramp(j,dx,dy):
+            t=j*math.pi/32
+            return point(17+side*(33+(9+dx)*math.sin(t)),9.5-j*.11+dy,158.5+(9+dx)*math.cos(t))
+        quad(casters,ramp(i,-2,0),ramp(i,2,0),ramp(i+1,2,0),ramp(i+1,-2,0),0x818993)
+        for dx in (-2,2):
+            quad(casters,ramp(i,dx,-.55),ramp(i,dx,.65),ramp(i+1,dx,.65),ramp(i+1,dx,-.55),0xadbbbf)
+    for i in range(30):
+        z=149.5-2*i
+        beam(17+side*33,5.98-i*.2,z,4,.42,z-2,0xa3aeb4,ey=5.78-i*.2)
+for z,width,height in [(940,15,9),(1270,32,13),(2050,9,9),(3150,14,9),(4020,19,9),(4860,10,9)]:
+    beam(-9,height,z,110,1.35,z+width,0x737f88)
+    for t in (z,z+width-.3):
+        beam(-9,height+1.1,t,110,1,.32+t,0xaab3b8)
+        beam(-9,height-.35,t-.05,110,.9,t+.35,0x467495)
+    for x in (-58,-16,32):
+        beam(x,height/2-.55,z+1,2,height,z+width-1,0x999b9a)
+# Parallel elevated railway with blue outer girders.
+for z in range(552,1784,4):
+    def level(t):return 7.1*min(ease(t,552,1210),1-ease(t,1410,1784))
+    a,b=level(z),level(z+4)
+    beam(-14,a-.62,z,4.4,1.05,z+4,0x828989,ey=b-.62)
+    for side in (-1,1):
+        beam(-14+.567*side,a,z,.09,.14,z+4,0xbbaba1,ey=b)
+        beam(-14+2*side,a+.38,z,.18,.92,z+4,0x39799e if a>5 else 0x77797b,ey=b+.38)
+    if z%20==0 and a>1:beam(-14,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
+# Small clusters of foliage along the fence.
+rng=np.random.default_rng(235)
+for z in range(80,5000,7):
+    x=(-12 if rng.random()<.55 else lateral(active(z)[-1],z)+4.3)
+    if x<0 and 550<z<1790:continue
+    h=rng.uniform(.65,4.7)
+    beam(x,h*.27,z,.18,h*.65,z+.19,0x66513a)
+    for j in range(6):
+        a=x+rng.uniform(-1.1,1.1)
+        b=z+rng.uniform(-.8,.8)
+        r=h*rng.uniform(.25,.53)
+        center=h*rng.uniform(.56,.96)
+        ring=[point(a+r*math.cos(t),center+r*rng.uniform(-.3,.3),b+r*math.sin(t)) for t in np.arange(6)*math.pi/3]
+        for k in range(6):
+            col=[0x597541,0x445f36,0x647d41,0x3c633b][(k+j+z)%4]
+            emit(casters,[ring[k-1],ring[k],point(a,center+r,b)],col,6)
+            emit(casters,[ring[k-1],ring[k],point(a,center-r,b)],shade(col,.65),6)
+
+for z in [120,380,660,850,950,4350,4850,5050,5150,5250,5350]:
     beam(-1.59,.94,z,.07,2.64,z+.08,0x454b52)
-    beam(-1.59,2.2,z-.04,.54,.54,z+.11,0xffb32e if z==1000 else 0xf3f0e6)
+    beam(-1.59,2.2,z-.04,.54,.54,z+.11,0xffb32e if z==5350 else 0xf3f0e6)
     beam(-1.59,2.2,z-.06,.31,.31,z-.04,0x28323c)
 with out.open('wb') as f:
-    f.write(struct.pack('<4sIII',b'M3A2',len(line),len(casters)//16,len(ground)//16))
+    f.write(struct.pack('<4sIII',b'M3A3',len(line),len(casters)//16,len(ground)//16))
     f.write(np.column_stack((line,tangent)).astype('<f4').tobytes())
-    f.write(casters);f.write(ground)
+    # Northing is monotone. Each triangle belongs to one 100 m draw range.
+    table=[]
+    base=0
+    for raw in (casters,ground):
+        triangles=np.frombuffer(raw,'<u4').reshape(-1,3,4)
+        north=triangles.view('<f4')[:,:,2].mean(axis=1)
+        bins=np.clip(np.interp(north,corridor[:,1],stations)//100,0,57).astype(int)
+        table.extend(base+3*np.r_[0,np.cumsum(np.bincount(bins,minlength=58))])
+        f.write(triangles[np.argsort(bins,kind='stable')].tobytes())
+        base+=len(triangles)*3
+    f.write(np.array(table,dtype='<u4').tobytes())
 print('OFUNA',count,len(line),out.stat().st_size)

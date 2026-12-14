@@ -27,7 +27,7 @@ public struct PracticeRun: Sendable {
         case missed
     }
 
-    public static let target = 1000.0
+    public static let target = 5350.0
     public static let zone = 25.0
     public static let dt = 1.0 / Double(SimulationClock.ticksPerSecond)
     public private(set) var position = 0.0

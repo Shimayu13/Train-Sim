@@ -291,3 +291,8 @@ import SwiftUI
         }
     }
 }
+
+@Test func windowNearTotsuka() {
+    let sample = WindowSample(time:1,meters:5375.25,lateral:-0.65,aspect:2,epoch:1)
+    #expect(WindowSample(packet:sample.packet(1))?.meters == sample.meters)
+}

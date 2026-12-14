@@ -65,17 +65,32 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     float fog = smoothstep(8.0,360.0,in.distance*d.haze);
     float3 paint=in.color;
     float3 emission=0;
-    if(in.kind>=4) {
+    if(in.kind==6) {
+        float3 leaf=floor(in.world*11.);
+        float noise=fract(sin(dot(leaf,float3(4.65,12.11,5.37)))*5361.41);
+        paint*=.69+noise*.64;
+    } else if(in.kind>=4) {
         constexpr sampler photo(filter::linear,mip_filter::linear,address::clamp_to_edge);
         paint=(in.kind==4 ? east.sample(photo,in.atlasUV) : west.sample(photo,in.atlasUV)).rgb;
     } else if(in.kind==1) {
-        float2 facade=fract(float2((in.world.x+in.world.z)*.32,in.world.y*.32));
-        if(facade.x>.16 && facade.x<.79 && facade.y>.33 && facade.y<.81) {
-            paint=mix(float3(.23,.33,.40),d.horizon,.27);
-            float2 room=floor(float2(in.world.x+in.world.z,in.world.y)*.32);
-            if(fract(sin(dot(room,float2(8.21,72.4)))*641.3)>.68)
-                emission=float3(.85,.71,.43);
+        float3 normal=cross(dfdx(in.world),dfdy(in.world));
+        float span=abs(normal.x)>abs(normal.z) ? in.world.z : in.world.x;
+        float2 grid=float2(span*.34,(in.world.y+.42)*.323);
+        float2 facade=fract(grid);
+        float2 room=floor(grid);
+        float variation=fract(sin(dot(room,float2(8.21,72.4)))*641.3);
+        bool balcony=in.world.y>3.0 && paint.r>paint.b;
+        if(facade.x>.13 && facade.x<.87 && facade.y>.24 && facade.y<.86) {
+            paint=mix(float3(.12,.16,.19),d.horizon,.09+variation*.32);
+            if(variation>.68) emission=float3(.85,.71,.43);
+            if(abs(facade.x-.5)<.018) { paint=float3(.51); emission=0; }
         }
+        if(balcony && facade.y<.38) {
+            paint=facade.y<.08 ? float3(.33,.30,.28) : float3(.69,.66,.60);
+            emission=0;
+        }
+        paint*=.68+.32*smoothstep(0.,.25,1.-facade.y);
+        paint*=.64+.36*smoothstep(0.,4.,in.world.y);
     } else if(in.kind==3) {
         emission=float3(1,.98,.87);
     } else if(in.kind==2) {

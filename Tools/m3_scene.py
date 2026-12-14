@@ -7,14 +7,14 @@ from mathutils import Vector
 folder=Path('Local/M3').resolve()
 root=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources')
 pack=(root/'Ofuna.m3pack').read_bytes()
-assert pack[:4]==b'M3A2'
+assert pack[:4]==b'M3A3'
 offset=16+16*int.from_bytes(pack[4:8],'little')
-values=np.frombuffer(pack,'<u4',offset=offset).reshape(-1,3,4)
+values=np.frombuffer(pack[:-118*4],'<u4',offset=offset).reshape(-1,3,4)
 bits=values[:,:,3]
 surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station']):
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -32,7 +32,7 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
     tree=mat.node_tree
     shader=tree.nodes.get('Principled BSDF')
     shader.inputs['Roughness'].default_value=.78
-    if k>=4:
+    if k in (4,5):
         uv=mesh.uv_layers.new()
         coords=np.column_stack(((colors&32767)/32767,1-((colors>>15)&32767)/32767))
         uv.data.foreach_set('uv',coords.astype('f').ravel())
@@ -73,6 +73,15 @@ scene.render.resolution_x=1280
 scene.render.resolution_y=720
 scene.render.resolution_percentage=100
 scene.render.filepath=str(folder/'Ofuna-Cycles.png')
+bpy.ops.render.render(write_still=True)
+
+bpy.ops.object.camera_add(location=(388,4910,82))
+arrival=bpy.context.object
+arrival.name='Totsuka station'
+arrival.rotation_euler=(Vector((303,5140,3))-arrival.location).to_track_quat('-Z','Y').to_euler()
+arrival.data.lens=38
+scene.camera=arrival
+scene.render.filepath=str(folder/'Totsuka.png')
 bpy.ops.render.render(write_still=True)
 
 # Station throat looking north along the four islands.

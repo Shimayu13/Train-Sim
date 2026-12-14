@@ -55,9 +55,14 @@ import Testing
 @Test func arrivalAndOverrun() {
     var run = PracticeRun()
     run.select(5)
-    for _ in 0..<6000 where run.position < 600 { run.advance() }
+    for _ in 0..<24000 where run.remaining > 750 {
+        if run.speed >= 26 && run.step > 0 { run.select(0) }
+        if run.speed <= 23 && run.step == 0 { run.select(5) }
+        run.advance()
+    }
+    #expect(run.position > 4500)
     var missed = run
-    for _ in 0..<3000 { missed.advance() }
+    for _ in 0..<6000 { missed.advance() }
     #expect(missed.result == .missed)
     let endTick = missed.tick
     missed.advance()

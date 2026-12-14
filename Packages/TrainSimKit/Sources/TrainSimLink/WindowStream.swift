@@ -35,7 +35,7 @@ public struct WindowSample: Sendable {
             return Double(bitPattern: UInt64(littleEndian: raw))
         }
         self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style, lighting:packet[49] >> 2)
-        guard (0...150).contains(speed), time.isFinite, epoch.isFinite, (0...2000).contains(meters),
+        guard (0...150).contains(speed), time.isFinite, epoch.isFinite, (0...6000).contains(meters),
               (-2...2).contains(lateral), (0.01...100).contains(aspect) else { return nil }
     }
 }
