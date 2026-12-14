@@ -10,7 +10,7 @@ import TrainSimViewModel3D
 @main
 struct TrainSimMacApp: App {
     var body: some Scene {
-        Window("Train-Sim  •  直線運転", id: "practice") {
+        Window("Train-Sim  •  大船発・戸塚方面 試走", id: "practice") {
             Cab().frame(minWidth: 780, minHeight: 530)
         }.defaultSize(width: 1160, height: 740)
     }
@@ -71,6 +71,7 @@ private struct Cab: View {
     @AppStorage("cabOffsetCM") private var offsetCM = 65.0
     @State private var rainAudio = RainAudio()
     @State private var audioUnavailable = false
+    @AppStorage("runningSoundEnabled") private var runningSound = true
     @AppStorage("rainSoundEnabled") private var rainSoundEnabled = true
     @AppStorage("cabLightCode") private var lightCode = 0
     private var lighting: CabLighting { CabLighting(lightCode) }
@@ -254,11 +255,12 @@ private struct Cab: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("M2").bold().foregroundStyle(accent)
+                Text("M3").bold().foregroundStyle(accent)
                 padControls
-                Text("直線運転  /  1,000 m").bold().lineLimit(1)
+                Text("大船発  1 km試走").bold().lineLimit(1)
                 Spacer()
                 Menu {
+                    Toggle("走行音（試作）",isOn:$runningSound)
                     Toggle("雨音・ワイパー音",isOn:$rainSoundEnabled)
                     if audioUnavailable { Text("音声出力を開始できません") }
                     Divider()
@@ -387,7 +389,7 @@ private struct Cab: View {
             InteriorPreview(profile:run.profile)
         }
         .onAppear { focused = true }
-        .onChange(of:lighting.sky == 2 && rainSoundEnabled,initial:true) { _, enabled in
+        .onChange(of:runningSound || (lighting.sky == 2 && rainSoundEnabled),initial:true) { _, enabled in
             audioUnavailable = false
             if enabled {
                 do { try rainAudio.start() }
@@ -410,6 +412,10 @@ private struct Cab: View {
         .onReceive(timer) { _ in
             update()
             syncWindow()
+            let audible = runningSound && active
+            rainAudio.update(meters:run.position,speed:audible ? run.speed : 0,
+                             step:audible ? run.step : 0,series:run.profile == .e233 ? 0 : (run.profile == .e235 ? 1 : 2),
+                             rain:lighting.sky == 2 && rainSoundEnabled)
             if !active && link.phase == .driving && !link.inputHeld {
                 link.synchronizeHandle(step: run.step, held: true)
             }
@@ -597,7 +603,7 @@ private struct Console: View {
         p.label(String(format:"%.0f km/h",run.speed*3.6),791,37,11)
         p.box(587,48,244,20,[0x686f79])
         p.label("運転情報",616,58,11,0xb0ebe8)
-        p.label("試験線",683,58,10)
+        p.label("大船発",683,58,10)
         p.label(String(format:"%.3f km",run.position/1000),782,58,11)
         p.box(587,68,244,58,[0x818d9e])
         p.label("停止目標",617,79,10)

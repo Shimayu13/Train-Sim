@@ -42,6 +42,9 @@ private final class RainRender: @unchecked Sendable {
     private var left = RainChannel(seed:41)
     private var right = RainChannel(seed:107)
     private var gain: Float = 0
+    private var voice = RunningVoice()
+    let mix: RunningMix?
+    init(_ mix: RunningMix?) { self.mix = mix }
     func render(_ stamp: AudioTimeStamp, _ frames: UInt32, _ data: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {
         let buffers = UnsafeMutableAudioBufferListPointer(data)
         guard buffers.count == 2, let l = buffers[0].mData?.assumingMemoryBound(to:Float.self),
@@ -49,17 +52,25 @@ private final class RainRender: @unchecked Sendable {
         let start = stamp.mFlags.contains(.hostTimeValid)
             ? AVAudioTime.seconds(forHostTime:stamp.mHostTime)
             : stamp.mSampleTime/48000
+        let frame = mix?.read() ?? RunningFrame(position:0,speed:0,step:0,series:0,rain:true)
+        let increment = voice.block(frame,frames:Int(frames))
         for i in 0..<Int(frames) {
             let time = start + Double(i)/48000
-            gain = min(1,gain+0.0005)
-            l[i] = gain*left.sample(time:time,rate:48000)
-            r[i] = gain*right.sample(time:time,rate:48000)
+            gain = frame.rain ? min(1,gain+0.0005) : max(0,gain-0.0005)
+            let train = voice.sample(frame,increment:increment)
+            if gain == 0 { l[i]=train; r[i]=train; continue }
+            l[i] = train + gain*left.sample(time:time,rate:48000)
+            r[i] = train + gain*right.sample(time:time,rate:48000)
         }
         return noErr
     }
 }
 
 @MainActor public final class RainAudio {
+    private let mix = RunningMix()
+    public func update(meters:Double,speed:Double,step:Int,series:Int,rain:Bool) {
+        mix.set(meters:meters,speed:speed,step:step,series:series,rain:rain)
+    }
     private var engine: AVAudioEngine?
     public init() {}
     public func stop() {
@@ -68,15 +79,15 @@ private final class RainRender: @unchecked Sendable {
     }
     public func start() throws {
         guard engine == nil else { return }
-        let audio = try Self.makeEngine()
+        let audio = try Self.makeEngine(mix)
         try audio.start()
         engine = audio
     }
 
-    nonisolated static func makeEngine() throws -> AVAudioEngine {
+    nonisolated static func makeEngine(_ mix: RunningMix? = nil) throws -> AVAudioEngine {
         let audio = AVAudioEngine()
         let format = AVAudioFormat(standardFormatWithSampleRate:48000,channels:2)!
-        let render = RainRender()
+        let render = RainRender(mix)
         let node = AVAudioSourceNode(format:format) { _, stamp, frames, buffers in
             render.render(stamp.pointee,frames,buffers)
         }

@@ -1,6 +1,6 @@
 # Train-Sim
 
-Swift 6 と Metal による電車運転シミュレーターの開発版。M2ではMacの直線運転にiPadの拡張車窓とiPhoneのマスコンをそれぞれ追加できます。
+Swift 6 と Metal による電車運転シミュレーターの開発版。M3ではMacの[大船発の試作区間](docs/M3.md)にiPadの拡張車窓とiPhoneのマスコンをそれぞれ追加できます。
 
 ## 起動
 
@@ -8,7 +8,7 @@ Xcode で TrainSim.xcodeproj を開き、次の共有 Scheme と実行先を選�
 
 | Scheme | 実行先 | 確認する内容 |
 |---|---|---|
-| TrainSimMac | My Mac | 1,000 mの架空試験線と運転計器 |
+| TrainSimMac | My Mac | 大船から戸塚方面へ1,000 mの試作線と運転計器 |
 | TrainSimPad | iPad実機（横向き） | 左右いずれかの拡張車窓 |
 | TrainSimPhone | iPhone実機 | Macの承認後にB8〜N〜P5を操作 |
 

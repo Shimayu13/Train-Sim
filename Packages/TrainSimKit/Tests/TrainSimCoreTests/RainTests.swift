@@ -35,3 +35,20 @@ import Testing
     #expect(abs(sample(0.25)-sample(2.25)) < 0.0001)
     #expect(abs(sample(0.002)-sample(0.998)) > 0.01)
 }
+
+@Test func leadingCarJointEvents() {
+    let mix = RunningMix()
+    var voice = RunningVoice()
+    var peak: Float = 0
+    for i in 0...100 {
+        mix.set(meters:Double(i)/2,speed:25,step:5,series:0,rain:false)
+        let frame = mix.read()
+        let increment = voice.block(frame,frames:960)
+        for _ in 0..<960 { peak=max(peak,abs(voice.sample(frame,increment:increment))) }
+    }
+    #expect(voice.events == 8)
+    #expect(peak > 0.03 && peak < 1)
+    mix.set(meters:0,speed:0,step:0,series:1,rain:true)
+    #expect(voice.block(mix.read(),frames:512) == 0)
+    #expect(mix.read().rain)
+}

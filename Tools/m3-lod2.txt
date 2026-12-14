@@ -1,0 +1,7 @@
+Local/M3/lod2/14204-data42.b3dm https://assets.cms.plateau.reearth.io/assets/fe/641541-cf5c-42a9-bcb8-532d159db8c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2/data/data42.b3dm
+Local/M3/lod2/14204-data45.b3dm https://assets.cms.plateau.reearth.io/assets/fe/641541-cf5c-42a9-bcb8-532d159db8c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2/data/data45.b3dm
+Local/M3/lod2/14204-data46.b3dm https://assets.cms.plateau.reearth.io/assets/fe/641541-cf5c-42a9-bcb8-532d159db8c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2/data/data46.b3dm
+Local/M3/lod2/14204-data47.b3dm https://assets.cms.plateau.reearth.io/assets/fe/641541-cf5c-42a9-bcb8-532d159db8c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2/data/data47.b3dm
+Local/M3/lod2/14204-data48.b3dm https://assets.cms.plateau.reearth.io/assets/fe/641541-cf5c-42a9-bcb8-532d159db8c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2/data/data48.b3dm
+Local/M3/lod2/14204-data50.b3dm https://assets.cms.plateau.reearth.io/assets/fe/641541-cf5c-42a9-bcb8-532d159db8c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2/data/data50.b3dm
+Local/M3/lod2/14204-data52.b3dm https://assets.cms.plateau.reearth.io/assets/fe/641541-cf5c-42a9-bcb8-532d159db8c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2/data/data52.b3dm

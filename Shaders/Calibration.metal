@@ -14,36 +14,32 @@ fragment float4 testFragment() {
 float cabFocal(float lateral) { return mix(.76f,.90f,saturate(-lateral/.45f)); }
 
 // World coordinates: x right, y up, z along the practice track.
-struct TrackBox { float4 center; float4 size; float4 tint; };
+struct RoutePoint { packed_float3 position; uchar4 tint; };
 struct TrackVertex {
     float4 position [[position]];
     float3 color;
     float distance;
+    float3 world;
+    float2 atlasUV;
+    float lateral;
+    uint kind [[flat]];
 };
-
-float3 boxPoint(TrackBox box,uint id) {
-    constexpr float3 corners[] = {
-        {-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},
-        {-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}
-    };
-    constexpr uint indices[] = {
-        0,1,2,0,2,3, 4,5,6,4,6,7, 0,4,7,0,7,3,
-        1,5,6,1,6,2, 3,2,6,3,6,7, 0,1,5,0,5,4
-    };
-    return box.center.xyz + 0.5 * box.size.xyz * corners[indices[id]];
+float3 relativePoint(float3 p,float4 pose) {
+    float2 delta=p.xz-pose.xy;
+    return float3(dot(delta,float2(pose.w,-pose.z)),p.y,dot(delta,pose.zw));
 }
-vertex TrackVertex trackVertex(uint id [[vertex_id]], uint instance [[instance_id]],
-                               constant float4 &camera [[buffer(0)]],
-                               device const TrackBox *boxes [[buffer(1)]],
-                               constant float4 &mapping [[buffer(2)]]) {
-    constexpr float light[] = {0.85,0.72,0.65,0.94,1.1,0.50};
-    TrackBox box = boxes[instance];
-    float3 p = boxPoint(box,id);
-    p -= camera.xyz;
-    float z = p.z;
-    float2 front = cabFocal(camera.x)*float2(p.x,camera.w*p.y) - float2(0,.12*z);
-    return {float4((front - mapping.zw*z)/mapping.xy, 1.0002*z-0.10, z),
-            box.tint.xyz * light[id/6], z};
+vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[buffer(0)]],
+                               device const RoutePoint *points [[buffer(1)]],
+                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]]) {
+    RoutePoint v=points[id];
+    float3 world=float3(v.position);
+    float3 p=relativePoint(world,pose)-float3(camera.xy,0);
+    float2 front=cabFocal(camera.x)*float2(p.x,camera.w*p.y)-float2(0,.12*p.z);
+    uint bits=as_type<uint>(v.tint);
+    uint surface=(bits>>31)!=0 ? 4u+((bits>>30)&1u) : uint(v.tint.w);
+    float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
+    return {float4((front-mapping.zw*p.z)/mapping.xy,1.0002*p.z-.10,p.z),
+            float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface};
 }
 
 struct Daylight {
@@ -64,10 +60,34 @@ Daylight daylight(float4 sun) {
     if(sun.w==2) horizon*=.64;
     return {day,direct,haze,ambient,tint,horizon};
 }
-fragment float4 trackFragment(TrackVertex in [[stage_in]], constant float4 &sun [[buffer(0)]]) {
+fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], constant float4 &sun [[buffer(0)]]) {
     Daylight d=daylight(sun);
     float fog = smoothstep(8.0,360.0,in.distance*d.haze);
-    return float4(mix(in.color*(sqrt(d.ambient)*.85+d.tint*d.direct*.24),d.horizon,fog),1);
+    float3 paint=in.color;
+    float3 emission=0;
+    if(in.kind>=4) {
+        constexpr sampler photo(filter::linear,mip_filter::linear,address::clamp_to_edge);
+        paint=(in.kind==4 ? east.sample(photo,in.atlasUV) : west.sample(photo,in.atlasUV)).rgb;
+    } else if(in.kind==1) {
+        float2 facade=fract(float2((in.world.x+in.world.z)*.32,in.world.y*.32));
+        if(facade.x>.16 && facade.x<.79 && facade.y>.33 && facade.y<.81) {
+            paint=mix(float3(.23,.33,.40),d.horizon,.27);
+            float2 room=floor(float2(in.world.x+in.world.z,in.world.y)*.32);
+            if(fract(sin(dot(room,float2(8.21,72.4)))*641.3)>.68)
+                emission=float3(.85,.71,.43);
+        }
+    } else if(in.kind==3) {
+        emission=float3(1,.98,.87);
+    } else if(in.kind==2) {
+        float2 cell=floor(in.world.xz*14);
+        float noise=fract(sin(dot(cell,float2(12.73,53.61)))*4331.22);
+        paint*=1+(noise-.5)*.54*(1-smoothstep(8.,38.,in.distance));
+    }
+    float beam=(1-smoothstep(2.,5.+in.distance*.13,abs(in.lateral-.5)))
+               *(1-smoothstep(22.,92.,in.distance))*(1-smoothstep(2.,5.,in.world.y));
+    float3 lit=paint*(sqrt(d.ambient)*.85+d.tint*d.direct*.24);
+    lit+=(1-d.day)*(emission+paint*beam*float3(.64,.62,.55));
+    return float4(mix(lit,d.horizon,fog),1);
 }
 
 struct SkyVertex { float4 position [[position]]; float2 uv; };
@@ -119,11 +139,10 @@ float3 exteriorSpace(float3 p,float3 sun) {
     q.z=.98+(q.z-.5)*(4.5/256.0);
     return q;
 }
-vertex float4 exteriorVertex(uint id [[vertex_id]], uint instance [[instance_id]],
-                              device const TrackBox *boxes [[buffer(1)]],
-                              constant float4 &sun [[buffer(2)]],constant float &eyeZ [[buffer(3)]]) {
-    float3 p=boxPoint(boxes[instance],id);
-    return float4(exteriorSpace(float3(p.x,p.z-eyeZ,p.y-1.05),sun.xyz),1);
+vertex float4 exteriorVertex(uint id [[vertex_id]],device const RoutePoint *points [[buffer(1)]],
+                            constant float4 &sun [[buffer(2)]],constant float4 &pose [[buffer(3)]]) {
+    float3 p=relativePoint(float3(points[id].position),pose);
+    return float4(exteriorSpace(float3(p.x,p.z,p.y-1.05),sun.xyz),1);
 }
 float exteriorVisibility(float3 p,float3 sun,depth2d<float> map) {
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);

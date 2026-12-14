@@ -1,60 +1,49 @@
 import MetalKit
 import TrainSimViewModel3D
 
-private struct TrackBox {
-    let center, size, tint: SIMD4<Float>
-}
+// East, north and unit forward vector at one-metre intervals, starting at -50 m.
+private struct OfunaPack {
+    let points: [SIMD4<Float>]
+    let photos: [any MTLTexture]
+    let mesh: any MTLBuffer
+    let count, casterCount: Int
 
-private func scenery(target: Float) -> [TrackBox] {
-    var boxes: [TrackBox] = []
-    func box(_ x: Float, _ y: Float, _ z: Float, _ w: Float, _ h: Float, _ d: Float, _ rgb: Int) {
-        let color = SIMD4<Float>(Float(rgb >> 16), Float(rgb >> 8 & 255), Float(rgb & 255), 255) / 255
-        boxes.append(TrackBox(center: [x,y,z,1], size: [w,h,d,0], tint: color))
-    }
-    box(0,-0.7,600,500,0.5,1600,0x869264)
-    box(0,-0.29,600,3.8,0.32,1600,0x756f68)
-    for i in -20...2000 {
-        box(0,-0.11,Float(i)*0.65,2.25,0.12,0.21,0x484640)
-    }
-    for sign: Float in [-1,1] {
-        box(sign*0.55,0,600,0.085,0.13,1600,0xb7bfc2)
-        box(sign*0.55,0.076,600,0.105,0.03,1600,0xe1ebee)
-        box(sign*4,0.45,600,0.08,0.09,1600,0xdedbce)
-        for i in 0...440 {
-            box(sign*4,0,Float(i)*3,0.1,1.55,0.1,0x9a9c90)
+    init(gpu: any MTLDevice) throws {
+        guard let url = Bundle.module.url(forResource:"Ofuna",withExtension:"m3pack") else {
+            throw CocoaError(.fileNoSuchFile)
         }
-        for i in 0...85 {
-            let z = Float(i)*16
-            let height = Float((i*17 + (sign > 0 ? 5 : 0)) % 11 + 4)
-            let x = sign * Float(18 + i*11 % 13)
-            box(x,height/2-0.5,z,12,height,12,i%3 == 0 ? 0xc3b8ac : 0xc7cccb)
-            for level in 0..<Int(height/3) {
-                box(x-sign*6,Float(level)*3+1.6,z,0.1,1.2,9,0x627783)
-            }
-            if i % 3 != 0 {
-                box(sign*10,1,z,0.4,3,0.4,0x695749)
-                box(sign*10,3,z,3.6,4,4,i%2 == 0 ? 0x426b4c : 0x68894a)
-            }
+        let data = try Data(contentsOf:url,options:.mappedIfSafe)
+        guard data.count >= 16, data.prefix(4) == Data("M3A2".utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        func word(_ i:Int) -> Int {
+            data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset:4*i,as:UInt32.self).littleEndian) }
         }
-    }
-    for i in 0...33 {
-        let z = Float(i)*40
-        for sign: Float in [-1,1] {
-            box(sign*3,3.7,z,0.22,8.4,0.22,0x646e72)
-            box(sign*3,0.3,z,0.55,1.5,0.55,0x999891)
+        let n = word(1)
+        casterCount = word(2)
+        count = casterCount + word(3)
+        let offset = 16 + 16*n
+        guard n >= 1052, data.count == offset+count*16, count%3==0, casterCount%3==0 else {
+            throw CocoaError(.fileReadCorruptFile)
         }
-        box(0,7.6,z,6.4,0.23,0.25,0x59666a)
-        box(0,6.5,z,0.06,2.2,0.06,0x353e42)
+        points = data.withUnsafeBytes { raw in
+            (0..<n).map { raw.loadUnaligned(fromByteOffset:16+16*$0,as:SIMD4<Float>.self) }
+        }
+        guard let buffer = data.withUnsafeBytes({gpu.makeBuffer(bytes:$0.baseAddress!+offset,length:data.count-offset)}) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let loader = MTKTextureLoader(device:gpu)
+        photos = try [47,48].map { tile in
+            guard let file = Bundle.module.url(forResource:"14204-data\(tile)",withExtension:"png")
+                else { throw CocoaError(.fileNoSuchFile) }
+            return try loader.newTexture(URL:file,options:[.SRGB:false,.generateMipmaps:true])
+        }
+        mesh = buffer
     }
-    box(0,5.4,600,0.034,0.034,1600,0x353438)
-    // Platform, edge strip and stop marker on the left.
-    box(-4,0.28,target-70,5,1.4,175,0x959698)
-    box(-1.87,1,target-70,0.29,0.05,175,0xf5c449)
-    box(-1.68,1.95,target,0.07,1.9,0.07,0x34383a)
-    box(-1.68,2.67,target,0.85,0.85,0.06,0xffaa16)
-    box(-1.68,2.67,target-0.04,0.6,0.6,0.04,0x20282b)
-    box(-1.68,2.67,target-0.08,0.47,0.1,0.04,0xffffff)
-    return boxes
+
+    func pose(_ distance: Float) -> SIMD4<Float> {
+        let t = max(0,min(Float(points.count-2),distance+50))
+        let i = Int(t)
+        return points[i]+(points[i+1]-points[i])*(t-Float(i))
+    }
 }
 
 @MainActor
@@ -67,10 +56,10 @@ public final class PracticeView: MTKView {
     private var wetScene: (any MTLTexture)?
     private var exteriorMap: (any MTLTexture)?
     private var exteriorPipeline, glass: (any MTLRenderPipelineState)?
-    private var casters: (any MTLBuffer)?
-    private var casterCount = 0
+    private var route: OfunaPack?
     private var lastShadowZ: Float?
     public var glassClock: (@MainActor (Double) -> Double)?
+    private var shadowSun = SIMD4<Float>.zero
     private var shadowDirty = true
     private var shadowMap: (any MTLTexture)?
     private var shadowPipeline: (any MTLRenderPipelineState)?
@@ -106,8 +95,7 @@ public final class PracticeView: MTKView {
     private var sky, track, cab: (any MTLRenderPipelineState)?
     private var depth: (any MTLDepthStencilState)?
     private var queue: (any MTLCommandQueue)?
-    private var buffer: (any MTLBuffer)?
-    private var count = 0
+
     public var positionAtDraw: (@MainActor (Double) -> Double?)?
     public var projection = WindowProjection() {
         didSet { if projection != oldValue { invalidateFrame() } }
@@ -165,14 +153,8 @@ public final class PracticeView: MTKView {
         test.isDepthWriteEnabled = true
         depth = gpu.makeDepthStencilState(descriptor: test)
         queue = gpu.makeCommandQueue()
-        let boxes = scenery(target: Float(target))
-        // Use the same world-space geometry as the view, excluding ground and sleepers.
-        let tall = boxes.filter { $0.center.y + $0.size.y*0.5 > 2.1 }
-        casterCount = tall.count
-        casters = gpu.makeBuffer(bytes:tall,length:casterCount * MemoryLayout<TrackBox>.stride)
-        count = boxes.count
-        buffer = gpu.makeBuffer(bytes: boxes, length: count * MemoryLayout<TrackBox>.stride)
-        guard depth != nil, queue != nil, buffer != nil, casters != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
+        route = try OfunaPack(gpu:gpu)
+        guard depth != nil, queue != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         isPaused = true
         #if os(macOS)
         enableSetNeedsDisplay = true
@@ -184,13 +166,42 @@ public final class PracticeView: MTKView {
         #endif
     }
 
+    // Optional CPU draw cadence probe. Exclude stationary demand-driven frames.
+    private let measureFrames = ProcessInfo.processInfo.environment["M3_TIMING"] == "1"
+    private var lastDraw: (time: Double, meters: Double, sun: SIMD4<Float>)?
+    private var intervals = [Double]()
+
+    private func recordFrame(_ now: Double) {
+        defer { lastDraw = (now, meters, sun) }
+        guard let lastDraw, lastDraw.sun == sun else {
+            intervals.removeAll(keepingCapacity: true)
+            return
+        }
+        guard meters > lastDraw.meters else { return }
+        intervals.append((now-lastDraw.time)*1000)
+        if intervals.count == 600 {
+            print("M3 draw 600 frames p95(ms)", intervals.sorted()[569], "sun/weather", sun)
+            intervals.removeAll(keepingCapacity: true)
+        }
+    }
+
     public override func draw(_ rect: CGRect) {
-        guard let sky, let track, let command = queue?.makeCommandBuffer(),
+        guard let route, let sky, let track, let command = queue?.makeCommandBuffer(),
               let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
               let shadowMap, let exteriorMap, let exteriorPipeline else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if let position = positionAtDraw?(now) { meters = position }
-        var z = eye.position(frontMeters:meters).z
+        if measureFrames { recordFrame(now) }
+        let z = eye.position(frontMeters:meters).z
+        var pose = route.pose(z)
+        let right = SIMD2(pose.w,-pose.z)
+        let forward = SIMD2(pose.z,pose.w)
+        let horizontal = SIMD2(sun.x,sun.y)
+        var skyLight = SIMD4(simd_dot(horizontal,right),simd_dot(horizontal,forward),sun.z,sun.w)
+        // Reuse the cab shadow until the sun direction has moved about half a degree.
+        if simd_distance(skyLight,shadowSun) > 0.008 { shadowDirty = true }
+        if shadowDirty { shadowSun = skyLight }
+        skyLight = shadowSun
         if lastShadowZ != z {
             let outside = MTLRenderPassDescriptor()
             outside.depthAttachment.texture = exteriorMap
@@ -201,10 +212,10 @@ public final class PracticeView: MTKView {
             if sun.z > 0 {
                 light.setRenderPipelineState(exteriorPipeline)
                 light.setDepthStencilState(depth)
-                light.setVertexBuffer(casters,offset:0,index:1)
-                light.setVertexBytes(&sun,length:16,index:2)
-                light.setVertexBytes(&z,length:4,index:3)
-                light.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:casterCount)
+                light.setVertexBuffer(route.mesh,offset:0,index:1)
+                light.setVertexBytes(&skyLight,length:16,index:2)
+                light.setVertexBytes(&pose,length:16,index:3)
+                light.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:route.casterCount)
             }
             light.endEncoding()
             lastShadowZ = z
@@ -219,7 +230,7 @@ public final class PracticeView: MTKView {
             light.setRenderPipelineState(shadowPipeline)
             light.setDepthStencilState(depth)
             light.setVertexBuffer(mesh.data,offset:16,index:1)
-            light.setVertexBytes(&sun,length:16,index:2)
+            light.setVertexBytes(&skyLight,length:16,index:2)
             light.setVertexBytes(&step,length:4,index:3)
             light.drawIndexedPrimitives(type:.triangle,indexCount:mesh.count,indexType:.uint32,
                                         indexBuffer:mesh.data,indexBufferOffset:mesh.indexOffset)
@@ -246,7 +257,7 @@ public final class PracticeView: MTKView {
             }
         } else { wetScene = nil }
         guard var encoder = command.makeRenderCommandEncoder(descriptor:sceneryPass) else { return }
-        encoder.setFragmentBytes(&sun,length:16,index:0)
+        encoder.setFragmentBytes(&skyLight,length:16,index:0)
         encoder.setFragmentTexture(shadowMap,index:1)
         encoder.setDepthStencilState(depth)
         var mapping = projection.transform
@@ -257,12 +268,15 @@ public final class PracticeView: MTKView {
         encoder.setRenderPipelineState(sky)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.setRenderPipelineState(track)
+        encoder.setFragmentTexture(route.photos[0],index:4)
+        encoder.setFragmentTexture(route.photos[1],index:5)
         let aspect = Float(drawableSize.width / max(1, drawableSize.height)) * mapping.y / mapping.x
 
         var camera = SIMD4(eye.position(frontMeters: meters), aspect)
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-        encoder.setVertexBuffer(buffer, offset: 0, index: 1)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 36, instanceCount: count)
+        encoder.setVertexBuffer(route.mesh,offset:0,index:1)
+        encoder.setVertexBytes(&pose,length:16,index:4)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount:route.count)
         if let glass, let wetScene {
             encoder.endEncoding()
             guard let composite = command.makeRenderCommandEncoder(descriptor:pass) else { return }
@@ -270,7 +284,7 @@ public final class PracticeView: MTKView {
             encoder.setDepthStencilState(depth)
             encoder.setVertexBytes(&camera,length:16,index:0)
             encoder.setVertexBytes(&mapping,length:16,index:2)
-            encoder.setFragmentBytes(&sun,length:16,index:0)
+            encoder.setFragmentBytes(&skyLight,length:16,index:0)
             encoder.setFragmentTexture(shadowMap,index:1)
             encoder.setFragmentTexture(wetScene,index:3)
             var phase = Float((glassClock?(now) ?? now).truncatingRemainder(dividingBy:120))

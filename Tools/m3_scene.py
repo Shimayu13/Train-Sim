@@ -1,0 +1,77 @@
+"""Blender 4.4: editable Ofuna scene from the same triangle stream used by Metal."""
+import bpy
+import numpy as np
+from pathlib import Path
+from mathutils import Vector
+
+folder=Path('Local/M3').resolve()
+root=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources')
+pack=(root/'Ofuna.m3pack').read_bytes()
+assert pack[:4]==b'M3A2'
+offset=16+16*int.from_bytes(pack[4:8],'little')
+values=np.frombuffer(pack,'<u4',offset=offset).reshape(-1,3,4)
+bits=values[:,:,3]
+surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene=bpy.context.scene
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station']):
+    mask=surface[:,0]==k
+    data=values[mask].reshape(-1,4)
+    if not len(data):continue
+    coords=data.view('<f4')[:,[0,2,1]]
+    colors=data[:,3]
+    vertices,indices=np.unique(coords,axis=0,return_inverse=True)
+    mesh=bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices.tolist(),[],indices.reshape(-1,3).tolist())
+    mesh.update()
+    obj=bpy.data.objects.new(name,mesh)
+    scene.collection.objects.link(obj)
+    mat=bpy.data.materials.new(name)
+    mesh.materials.append(mat)
+    mat.use_nodes=True
+    tree=mat.node_tree
+    shader=tree.nodes.get('Principled BSDF')
+    shader.inputs['Roughness'].default_value=.78
+    if k>=4:
+        uv=mesh.uv_layers.new()
+        coords=np.column_stack(((colors&32767)/32767,1-((colors>>15)&32767)/32767))
+        uv.data.foreach_set('uv',coords.astype('f').ravel())
+        tex=tree.nodes.new('ShaderNodeTexImage')
+        tex.image=bpy.data.images.load(str(folder/'lod2'/('14204-data%d.webp'%(k+43))))
+        tex.image.pack()
+    else:
+        attr=mesh.color_attributes.new(name='Paint',type='BYTE_COLOR',domain='CORNER')
+        rgba=np.column_stack([((colors>>j)&255)/255 for j in (16,8,0)]+[np.ones(len(colors))])
+        attr.data.foreach_set('color_srgb',rgba.astype('f').ravel())
+        tex=tree.nodes.new('ShaderNodeVertexColor')
+        tex.layer_name='Paint'
+    tex.location=(-500,300)
+    tree.links.new(tex.outputs['Color'],shader.inputs['Base Color'])
+scene.world=bpy.data.worlds.new('Day')
+scene.world.color=(.52,.66,.86)
+bpy.ops.object.light_add(type='SUN')
+sun=bpy.context.object
+sun.rotation_euler=(.5,-.55,-.2)
+sun.data.energy=3
+sun.data.angle=.06
+bpy.ops.object.camera_add(location=(130,-90,95))
+cam=bpy.context.object
+cam.rotation_euler=(Vector((42,60,7))-cam.location).to_track_quat('-Z','Y').to_euler()
+cam.data.lens=42
+cam.data.clip_end=2000
+cam.name='Track overview'
+bpy.ops.object.camera_add(location=(36,110,115))
+east=bpy.context.object
+east.name='Ofuna East'
+east.rotation_euler=(Vector((172,-35,6))-east.location).to_track_quat('-Z','Y').to_euler()
+east.data.lens=39
+scene.camera=east
+scene.render.engine='CYCLES'
+scene.cycles.samples=5
+scene.cycles.use_denoising=True
+scene.render.resolution_x=1280
+scene.render.resolution_y=720
+scene.render.resolution_percentage=100
+scene.render.filepath=str(folder/'Ofuna-Cycles.png')
+bpy.ops.wm.save_as_mainfile(filepath=str(folder/'Ofuna.blend'))
+bpy.ops.render.render(write_still=True)
