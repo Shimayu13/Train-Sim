@@ -60,7 +60,7 @@ Daylight daylight(float4 sun) {
     if(sun.w==2) horizon*=.64;
     return {day,direct,haze,ambient,tint,horizon};
 }
-fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], constant float4 &sun [[buffer(0)]]) {
+fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], texture2d<float> balconyTile [[texture(6)]], constant float4 &sun [[buffer(0)]]) {
     Daylight d=daylight(sun);
     float fog = smoothstep(8.0,360.0,in.distance*d.haze);
     float3 paint=in.color;
@@ -69,6 +69,11 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float3 leaf=floor(in.world*11.);
         float noise=fract(sin(dot(leaf,float3(4.65,12.11,5.37)))*5361.41);
         paint*=.69+noise*.64;
+    } else if(in.kind==7) {
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::mirrored_repeat);
+        float3 normal=cross(dfdx(in.world),dfdy(in.world));
+        float span=abs(normal.x)>abs(normal.z) ? in.world.z : in.world.x;
+        paint=balconyTile.sample(tiled,float2(span/27.,1.-(in.world.y+.42)/19.)).rgb;
     } else if(in.kind>=4) {
         constexpr sampler photo(filter::linear,mip_filter::linear,address::clamp_to_edge);
         paint=(in.kind==4 ? east.sample(photo,in.atlasUV) : west.sample(photo,in.atlasUV)).rgb;

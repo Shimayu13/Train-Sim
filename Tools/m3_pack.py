@@ -113,24 +113,35 @@ assert np.allclose(np.linalg.norm(np.diff(corridor[250:5801],axis=0),axis=1),1,a
 
 # Eight roads around four canopy footprints. Distances are estimates in metres.
 roads=(-11.2,0,4.4,15.6,20,31.2,35.6,46.8)
-open_line=(-8.4,0,4.4,9,13.4,18,22.4,27)
+freight=(-21.2,-16.7)  # West to east, independent of the platform roads
+open_line=(-5.3,0,4.4,9,13.4,18,22.4,27)
 def lateral(x,s):
+    if x in freight:
+        return x+6.2*ease(s,120,660)-6.5*ease(s,4520,4970)
     t=max(0,min(1,(s-84)/330))
     i=roads.index(x)
     offset=x+(open_line[i]-x)*t*t*(3-2*t)
     u=max(0,min(1,(s-4570)/400))
     arrival=(-12,0,4.4,16.4,21,25.5,30,34.5)
     if i>=6:
-        # Two yard roads converge with their neighbours north of the throat.
-        merge=max(0,min(1,(s-480)/290))
-        offset-=9*merge*merge*(3-2*merge)
+        # Outer siding joins the next road before that pair joins the main group.
+        target=roads[i-1]
+        a,b=(320,480) if i==7 else (520,680)
+        offset+=(lateral(target,s)-offset)*ease(s,a,b)
     return offset+(arrival[i]-offset)*u*u*(3-2*u)
 
 def active(s):
-    return roads if s<770 else roads[:6]
+    return freight+roads[:8 if s<480 else 7 if s<680 else 6]
+
+# Keep the outer roads ordered and the four branch ends coincident.
+for t in range(0,5351):
+    offsets=[lateral(x,t) for x in active(t)]
+    assert all(a<b for a,b in zip(offsets,offsets[1:])),t
+for i,t in [(7,480),(6,680)]:
+    assert abs(lateral(roads[i],t)-lateral(roads[i-1],t))<1e-6
 
 def river(s):
-    return -33-50*(1-ease(s,288,550))-44*ease(s,1350,1656)
+    return -42-41*(1-ease(s,288,550))-44*ease(s,1350,1656)
 
 line=corridor[250:]
 # Engine coordinates (east, up, north). Split the caster prefix from low geometry.
@@ -160,7 +171,7 @@ for f in sorted((folder/'north').glob('*.b3dm'))+sorted(folder.glob('14115-*.b3d
         distance=np.interp(north,corridor[:,1],stations)
         edge=np.full(len(lod),-np.inf)
         np.maximum.at(edge,ids,52-20*ease(distance,84,414))
-        bad=np.flatnonzero((hi>-15)&(lo<edge))
+        bad=np.flatnonzero((hi>-27)&(lo<edge))
         on_water=(distance>288)&(distance<1656)&(abs(delta-river(distance))<16)
         bad=np.union1d(bad,ids[on_water])
         for j in np.intersect1d(batches,bad):
@@ -183,6 +194,10 @@ for f in sorted((folder/'north').glob('*.b3dm'))+sorted(folder.glob('14115-*.b3d
                 x,y,z=xyz[j]
                 casters.extend(vertex.pack(x,z,y,packed[j]))
             continue
+        height=np.zeros(len(lod))
+        np.maximum.at(height,ids,xyz[:,2])
+        blocks=np.unique(ids[used & (distance>175)&(distance<500)&(delta>30)&(delta<145)&(height[ids]>21)])
+        print('BALCONIES',f.stem,blocks)
         tris=xyz[selected]
         normals=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])
         normals/=np.maximum(.00001,np.linalg.norm(normals,axis=1))[:,None]
@@ -190,7 +205,7 @@ for f in sorted((folder/'north').glob('*.b3dm'))+sorted(folder.glob('14115-*.b3d
             roof=abs(n[2])>.7
             palette=[0xd9d3c8,0xc5c6c2,0xdadad6,0xb4a491,0xa6aeb3]
             rgb=0x697684 if roof else palette[int(building)%5]
-            emit(casters,tri[:,[0,2,1]],shade(rgb,.82+.17*n[0]+.10*n[1]),0 if roof else 1)
+            emit(casters,tri[:,[0,2,1]],shade(rgb,.82+.17*n[0]+.10*n[1]),0 if roof else (7 if building in blocks else 1))
 tangent=np.gradient(line,axis=0)
 tangent/=np.linalg.norm(tangent,axis=1)[:,None]
 assert np.isfinite(tangent).all()
@@ -218,15 +233,32 @@ for z in range(-300,6100,100):
 def along(x,y,s,w,h,end,col,dx=0,**kwargs):
     beam(lateral(x,s)+dx,y,s,w,h,end,col,ex=lateral(x,end)+dx,**kwargs)
 
+def outer(t):
+    return lateral(freight[0],t)
+
+def branch(t):
+    # Single-track Negishi connection leaves the pair on the river side.
+    return outer(t)+(-21-outer(t))*ease(t,240,480) - 3*ease(t,240,480)*(1-ease(t,480,800)) + 75*max(0,(t-860)/380)**2
+
+def boundary(t):
+    return min(outer(t),branch(t))
+
 for s in range(-40,5680,4):
+    # Continuous weathered ballast across the formation below individual beds.
+    def shoulder(t):
+        return boundary(t)-2.5,lateral(active(t)[-1],t)+2.5
+    l,r=shoulder(s)
+    l2,r2=shoulder(s+4)
+    quad(ground,point(l,-.32,s),point(r,-.32,s),point(r2,-.32,s+4),
+         point(l2,-.32,s+4),0x796958 if s<680 else 0x817766,2)
     for x in active(s):
         along(x,-.295,s,3.48,.29,s+4,0x917564,kind=2)
         for side in (-.567,.567):
             along(x,-.085,s,.112,.122,s+4,0x80593b,side)
             along(x,-.013,s,.067,.035,s+4,0xe2e2db,side)
-    for x,dx in [(roads[0],-3.1),(active(s)[-1],3.1)]:
-        along(x,.26,s,.13,1.41,s+4,0x9b9e9b,dx)
-        along(x,1,s,.18,.08,s+4,0xdddcd7,dx)
+    for y,w,h,color in [(.26,.13,1.41,0x9b9e9b),(1,.18,.08,0xdddcd7)]:
+        beam(boundary(s)-3.1,y,s,w,h,s+4,color,ex=boundary(s+4)-3.1)
+        along(active(s)[-1],y,s,w,h,s+4,color,3.1)
 for s in np.arange(-38,5678,.625):
     for road in active(s):
         x=lateral(road,s)
@@ -234,7 +266,7 @@ for s in np.arange(-38,5678,.625):
     for r in [-.567,.567]:
         beam(r,-.13,s,.26,.026,s+.21,0x52473d)
 for s in range(-30,5650,40):
-    left,right=lateral(roads[0],s)-2.7,lateral(active(s)[-1],s)+2.7
+    left,right=(outer(s) if s>=490 else boundary(s))-2.7,lateral(active(s)[-1],s)+2.7
     for x in [left,right,(lateral(roads[4],s)+lateral(roads[5],s))/2]:
         beam(x,3.65,s,.24,8.2,s+.24,0x777e7d)
         beam(x,.05,s-.09,.44,1,s+.34,0xb0afaa)
@@ -244,7 +276,7 @@ for s in range(-30,5650,40):
         for z in (s,s+.12):
             quad(casters,point(x,a-.05,z),point(x2,b-.05,z),
                  point(x2,b+.05,z),point(x,a+.05,z),0x717a7c)
-    if 10<=s<130 or 250<=s<490:
+    if 250<=s<490:
         beam(-2.45,3.6,s,.24,8,s+.24,0x939590)
         beam(-2.45,.05,s-.09,.45,1,s+.34,0xbab9af)
     for x in active(s):
@@ -252,6 +284,7 @@ for s in range(-30,5650,40):
         for j in range(4):along(x,6.96+.055*j,s-.02,.17,.03,s+.13,0xe1ddd1)
         for j in range(8):
             z=s+5*j
+            if x not in active(z): break
             wire=lambda t:6.3-.32*math.sin(t*math.pi/8)
             along(x,5.36,z,.025,.025,z+5,0x353839)
             along(x,wire(j),z,.026,.026,z+5,0x343739,ey=wire(j+1))
@@ -273,25 +306,66 @@ for i,end in enumerate([8,4,60,12]):
                 if s%8==0:
                     beam(x+side*1.3,2.83,s,.28,3.5,s+.28,0xe3ded4)
                     beam(x+side*2.6,4.64,s+.5,.1,.08,s+3.7,0xffffeb,kind=3)
-# Left approach joins the running line beyond the island tip.
-def turnout(d):
-    return lateral(roads[0],d)*(1-ease(d,16,236))
-for z in range(16,236,2):
-    a,b=turnout(z),turnout(z+2)
-    beam(a,-.30,z,3.4,.28,z+2,0x917564,ex=b,kind=2)
-    for side in (-.567,.567):
-        beam(a+side,-.058,z,.09,.13,z+2,0x8c796a,ex=b+side)
-    if -9<a<-2:
-        for j in range(3):
-            t=z+j*2/3
-            quad(ground,point(a-1.12,-.14,t),point(a+1.12,-.14,t),
-                 point(a+1.12,-.14,t+.22),point(a-1.12,-.14,t+.22),0xa9a59b)
-beam(17,9,164,66,1.18,171,0xbcc9c6)
+# Estimated switchwork, fixed route. Extra timbers only in the gap between roads.
+def link(path,start,end,parent):
+    for z in range(start,end,2):
+        a,b=path(z),path(z+2)
+        if abs(a-parent(z))>2:
+            beam(a,-.30,z,3.4,.28,z+2,0x917564,ex=b,kind=2)
+        for side in (-.567,.567):
+            beam(a+side,-.085,z,.1,.12,z+2,0x89563d,ex=b+side)
+            beam(a+side,-.013,z,.065,.035,z+2,0xd9d7cd,ex=b+side)
+        if abs(a-parent(z))>1:
+            for j in range(3):
+                t=z+j*2/3
+                x=path(t)
+                quad(ground,point(x-1.12,-.14,t),point(x+1.12,-.14,t),
+                     point(x+1.12,-.14,t+.22),point(x-1.12,-.14,t+.22),0xa9a59b)
+        beam(a,5.36,z,.025,.025,z+2,0x373736,ex=b)
+
+main=lambda t:lateral(roads[0],t)
+turnout=lambda t:main(t)*(1-ease(t,16,236))
+assert turnout(16)==main(16) and turnout(236)==0
+assert branch(240)==outer(240)
+for t in range(5351):
+    assert abs(lateral(freight[1],t)-outer(t)-4.5)<1e-6
+    assert lateral(roads[0],t)-lateral(freight[1],t)>4
+link(turnout,16,236,lambda t:main(t) if t<126 else 0)
+link(branch,240,480,outer)
+def switch(path,stock,start,end):
+    gap=lambda t:path(t)-stock(t)
+    frog=min(range(start,end+1),key=lambda t:abs(abs(gap(t))-1.134))
+    sign=1 if gap(frog)>0 else -1
+    for z in range(frog-4,frog+4):
+        for x,dx in [(stock,-.44*sign),(path,.44*sign)]:
+            beam(x(z)+dx,-.054,z,.055,.102,z+1,0x998679,ex=x(z+1)+dx)
+    blade=min(range(start,end+1),key=lambda t:abs(abs(gap(t))-.14))
+    x=stock(blade)-sign*1.46
+    beam(x,.012,blade,.56,.31,blade+.78,0x535956)
+    beam(x,.18,blade,.59,.04,blade+.78,0xada99a)
+    beam(stock(blade)-sign*.64,-.092,blade+.3,1.7,.06,blade+.4,0x403f3d)
+for path,stock,a,b in [(turnout,main,16,120),(turnout,lambda t:0,120,236),
+                       (branch,outer,240,480)]:
+    switch(path,stock,a,b)
+for i,a in [(7,320),(6,520)]:
+    switch(lambda t:lateral(roads[i],t),lambda t:lateral(roads[i-1],t),a,a+160)
+
+# Cable ducts and louvred relay boxes, outside the nearest rail.
+for z in range(80,4952,8):
+    beam(boundary(z)-2.1,-.11,z,.42,.22,z+8,0xbab5a7,ex=boundary(z+8)-2.1)
+for z in range(90,4940,160):
+    x=lateral(active(z)[-1],z)+2.2
+    beam(x,-.19,z,1,.52,z+1,0x83827a)
+    beam(x,.76,z+.1,.84,1.42,z+.9,0xcaccc2)
+    beam(x,1.5,z+.04,.95,.08,z+.96,0x808983)
+    for j in range(5):
+        beam(x,1.06+j*.06,z+.08,.52,.023,z+.11,0x535955)
+beam(10,9,164,80,1.18,171,0xbcc9c6)
 for z in (164,170.9):
-    beam(17,10.78,z,66,.09,z+.09,0xa9b8b7)
-    for x in range(-16,51,2):
+    beam(10,10.78,z,80,.09,z+.09,0xa9b8b7)
+    for x in range(-30,51,2):
         beam(x,10.18,z,.07,1.2,z+.07,0x879493)
-for x in (-15,49):
+for x in (-29,49):
     beam(x,4,165,1.18,9,170,0xaaa9a1)
 # Totsuka paired islands, central bridge concourse and entrance stairs.
 for x in (-6,10.4):
@@ -332,9 +406,9 @@ for z in range(288,1656,4):
     beam(a-19,-.27,z,.14,.02,z+2,0xf3ebcd,ex=(a+b)/2-19)
 # Curved steel ribs of the pedestrian crossing.
 for z in (164,170.9):
-    for i in range(32):
-        x=-15+2*i
-        def arch(u):return 10.6+4.7*(1-((u-17)/32)**2)
+    for i in range(39):
+        x=-29+2*i
+        def arch(u):return 10.6+4.7*(1-((u-10)/39)**2)
         y,h=arch(x),arch(x+2)
         quad(casters,point(x,y,z),point(x+2,h,z),point(x+2,h+.2,z),point(x,y+.2,z),0xb8c5c8)
         beam(x,(y+10)/2,z,.1,y-10,z+.1,0xb1bdbd)
@@ -343,34 +417,46 @@ for side in (-1,1):
     for i in range(32):
         def ramp(j,dx,dy):
             t=j*math.pi/32
-            return point(17+side*(33+(9+dx)*math.sin(t)),9.5-j*.11+dy,158.5+(9+dx)*math.cos(t))
+            return point(10+side*(40+(9+dx)*math.sin(t)),9.5-j*.11+dy,158.5+(9+dx)*math.cos(t))
         quad(casters,ramp(i,-2,0),ramp(i,2,0),ramp(i+1,2,0),ramp(i+1,-2,0),0x818993)
         for dx in (-2,2):
             quad(casters,ramp(i,dx,-.55),ramp(i,dx,.65),ramp(i+1,dx,.65),ramp(i+1,dx,-.55),0xadbbbf)
     for i in range(30):
         z=149.5-2*i
-        beam(17+side*33,5.98-i*.2,z,4,.42,z-2,0xa3aeb4,ey=5.78-i*.2)
-for z,width,height in [(940,15,9),(1270,32,13),(2050,9,9),(3150,14,9),(4020,19,9),(4860,10,9)]:
+        beam(10+side*40,5.98-i*.2,z,4,.42,z-2,0xa3aeb4,ey=5.78-i*.2)
+for z,width,height in [(940,15,18),(1270,32,16),(2050,9,9),(3150,14,9),(4020,19,9),(4860,10,9)]:
     beam(-9,height,z,110,1.35,z+width,0x737f88)
     for t in (z,z+width-.3):
         beam(-9,height+1.1,t,110,1,.32+t,0xaab3b8)
         beam(-9,height-.35,t-.05,110,.9,t+.35,0x467495)
-    for x in (-58,-16,32):
+    for x in (-58,-31,32):
         beam(x,height/2-.55,z+1,2,height,z+width-1,0x999b9a)
-# Parallel elevated railway with blue outer girders.
-for z in range(552,1784,4):
-    def level(t):return 7.1*min(ease(t,552,1210),1-ease(t,1410,1784))
+# Flyover. Leave the through tracks clear below the blue steel spans.
+def level(t):
+    return 10.4*ease(t,480,932)
+for z in range(480,1240,4):
     a,b=level(z),level(z+4)
-    beam(-14,a-.62,z,4.4,1.05,z+4,0x828989,ey=b-.62)
+    x,x2=branch(z),branch(z+4)
+    def span(dx,y,w,h,color):
+        beam(x+dx,a+y,z,w,h,z+4,color,ex=x2+dx,ey=b+y)
+    span(0,5.36,.025,.025,0x383838)
+    if z%40==0:
+        beam(x-2,a+3,z,.18,6,z+.2,0x737978)
+        beam(x-1,a+5.8,z,2.3,.12,z+.15,0x737978)
+    for j in range(6):
+        t=z+j*2/3
+        beam(branch(t),level(t)-.095,t,2.26,.06,t+.22,0x948a7d)
+    span(0,-.62,4.4,1.05,0x828989)
     for side in (-1,1):
-        beam(-14+.567*side,a,z,.09,.14,z+4,0xbbaba1,ey=b)
-        beam(-14+2*side,a+.38,z,.18,.92,z+4,0x39799e if a>5 else 0x77797b,ey=b+.38)
-    if z%20==0 and a>1:beam(-14,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
+        span(.567*side,-.032,.09,.07,0xbbaba1)
+        span(2*side,.38,.18,.92,0x39799e if a>5 else 0x77797b)
+    if z%20==0 and a>1 and z<940:
+        beam(x,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
 # Small clusters of foliage along the fence.
 rng=np.random.default_rng(235)
 for z in range(80,5000,7):
-    x=(-12 if rng.random()<.55 else lateral(active(z)[-1],z)+4.3)
-    if x<0 and 550<z<1790:continue
+    x=(boundary(z)-4.6 if rng.random()<.55 else lateral(active(z)[-1],z)+4.3)
+    if x<0 and 320<z<2020:continue
     h=rng.uniform(.65,4.7)
     beam(x,h*.27,z,.18,h*.65,z+.19,0x66513a)
     for j in range(6):

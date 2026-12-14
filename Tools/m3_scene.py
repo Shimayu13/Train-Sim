@@ -14,7 +14,7 @@ bits=values[:,:,3]
 surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation']):
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -32,7 +32,19 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
     tree=mat.node_tree
     shader=tree.nodes.get('Principled BSDF')
     shader.inputs['Roughness'].default_value=.78
-    if k in (4,5):
+    if k==7:
+        faces=coords.reshape(-1,3,3)
+        normals=np.cross(faces[:,1]-faces[:,0],faces[:,2]-faces[:,0])
+        use_y=np.repeat(abs(normals[:,0])>abs(normals[:,1]),3)
+        span=np.where(use_y,coords[:,1],coords[:,0])
+        uv=mesh.uv_layers.new()
+        tile=np.column_stack((span/27,(coords[:,2]+.42)/19))
+        uv.data.foreach_set('uv',tile.astype('f').ravel())
+        tex=tree.nodes.new('ShaderNodeTexImage')
+        tex.extension='MIRROR'
+        tex.image=bpy.data.images.load(str((root/'OfunaBalcony.png').resolve()))
+        tex.image.pack()
+    elif k in (4,5):
         uv=mesh.uv_layers.new()
         coords=np.column_stack(((colors&32767)/32767,1-((colors>>15)&32767)/32767))
         uv.data.foreach_set('uv',coords.astype('f').ravel())
@@ -82,6 +94,20 @@ arrival.rotation_euler=(Vector((303,5140,3))-arrival.location).to_track_quat('-Z
 arrival.data.lens=38
 scene.camera=arrival
 scene.render.filepath=str(folder/'Totsuka.png')
+bpy.ops.render.render(write_still=True)
+
+# Track-relative view of the two through freight tracks below the flyover.
+route=np.frombuffer(pack,dtype='<f4',count=(offset-16)//4,offset=16).reshape(-1,4)
+def track_view(t,x,z):
+    e,n,de,dn=route[t+50]
+    return Vector((e+x*dn,n-x*de,z))
+bpy.ops.object.camera_add(location=track_view(818,-43,41))
+freight=bpy.context.object
+freight.name='Freight pair and Negishi link'
+freight.rotation_euler=(track_view(983,-6,2)-freight.location).to_track_quat('-Z','Y').to_euler()
+freight.data.lens=40
+scene.camera=freight
+scene.render.filepath=str(folder/'Freight.png')
 bpy.ops.render.render(write_still=True)
 
 # Station throat looking north along the four islands.
