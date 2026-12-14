@@ -73,5 +73,13 @@ scene.render.resolution_x=1280
 scene.render.resolution_y=720
 scene.render.resolution_percentage=100
 scene.render.filepath=str(folder/'Ofuna-Cycles.png')
-bpy.ops.wm.save_as_mainfile(filepath=str(folder/'Ofuna.blend'))
+bpy.ops.render.render(write_still=True)
+
+# Station throat looking north along the four islands.
+cam.location=(33,22,65)
+cam.rotation_euler=(Vector((67,196,1))-cam.location).to_track_quat('-Z','Y').to_euler()
+cam.data.lens=32
+scene.camera=cam
+scene.render.filepath=str(folder/'Ofuna-Throat.png')
+bpy.ops.wm.save_as_mainfile(filepath=str(folder/"Ofuna.blend"))
 bpy.ops.render.render(write_still=True)
