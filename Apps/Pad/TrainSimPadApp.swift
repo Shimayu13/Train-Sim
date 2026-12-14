@@ -229,6 +229,7 @@ private struct SideSurface: UIViewRepresentable {
         let view = PracticeView(frame:.zero,device:nil)
         do { try view.prepare(target:1000) }
         catch { let message = String(describing:error); Task { @MainActor in self.error = message } }
+        view.glassClock = { [weak link] time in link?.hostTime(time) ?? time }
         view.positionAtDraw = { [weak link] time in link?.renderPosition(at:time) }
         return view
     }

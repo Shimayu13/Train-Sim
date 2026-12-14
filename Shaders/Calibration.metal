@@ -21,10 +21,7 @@ struct TrackVertex {
     float distance;
 };
 
-vertex TrackVertex trackVertex(uint id [[vertex_id]], uint instance [[instance_id]],
-                               constant float4 &camera [[buffer(0)]],
-                               device const TrackBox *boxes [[buffer(1)]],
-                               constant float4 &mapping [[buffer(2)]]) {
+float3 boxPoint(TrackBox box,uint id) {
     constexpr float3 corners[] = {
         {-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},
         {-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}
@@ -33,9 +30,15 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]], uint instance [[instance_i
         0,1,2,0,2,3, 4,5,6,4,6,7, 0,4,7,0,7,3,
         1,5,6,1,6,2, 3,2,6,3,6,7, 0,1,5,0,5,4
     };
+    return box.center.xyz + 0.5 * box.size.xyz * corners[indices[id]];
+}
+vertex TrackVertex trackVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                               constant float4 &camera [[buffer(0)]],
+                               device const TrackBox *boxes [[buffer(1)]],
+                               constant float4 &mapping [[buffer(2)]]) {
     constexpr float light[] = {0.85,0.72,0.65,0.94,1.1,0.50};
     TrackBox box = boxes[instance];
-    float3 p = box.center.xyz + 0.5 * box.size.xyz * corners[indices[id]];
+    float3 p = boxPoint(box,id);
     p -= camera.xyz;
     float z = p.z;
     float2 front = cabFocal(camera.x)*float2(p.x,camera.w*p.y) - float2(0,.12*z);
@@ -109,6 +112,28 @@ float3 lightSpace(float3 world,float3 sun) {
     float3 p=world-float3(0,.55,1.14);
     return float3(dot(p,u)/2.25,dot(p,v)/2.25,.5-dot(p,sun)/4.5);
 }
+// Convert track XYZ (right, up, forward) to the cab's right, forward, up axes.
+// The caster map spans 256 m in depth but only the cab footprint in XY.
+float3 exteriorSpace(float3 p,float3 sun) {
+    float3 q=lightSpace(p,sun);
+    q.z=.98+(q.z-.5)*(4.5/256.0);
+    return q;
+}
+vertex float4 exteriorVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                              device const TrackBox *boxes [[buffer(1)]],
+                              constant float4 &sun [[buffer(2)]],constant float &eyeZ [[buffer(3)]]) {
+    float3 p=boxPoint(boxes[instance],id);
+    return float4(exteriorSpace(float3(p.x,p.z-eyeZ,p.y-1.05),sun.xyz),1);
+}
+float exteriorVisibility(float3 p,float3 sun,depth2d<float> map) {
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float3 q=exteriorSpace(p,sun);
+    float2 uv=q.xy*float2(.5,-.5)+.5;
+    float sum=0;
+    for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++)
+        sum+=map.sample_compare(s,uv+float2(i,j)*.0035,q.z);
+    return sum/9;
+}
 vertex float4 sunVertex(uint id [[vertex_id]],device const CabPoint *points [[buffer(1)]],
                         constant float4 &sun [[buffer(2)]],constant float &step [[buffer(3)]]) {
     float3 n=0;
@@ -137,7 +162,7 @@ vertex CabPixel cabVertex(uint id [[vertex_id]], constant float4 &camera [[buffe
             float3(v.surface.xyz)/255.0,float2(v.uv),p,n,-ray,float(v.normal.w)/127,kind};
 }
 fragment float4 cabFragment(CabPixel in [[stage_in]],texture2d<float> lcd [[texture(0)]],
-                            depth2d<float> map [[texture(1)]],constant float4 &sun [[buffer(0)]]) {
+                            depth2d<float> map [[texture(1)]],depth2d<float> outside [[texture(2)]],constant float4 &sun [[buffer(0)]]) {
     Daylight d=daylight(sun);
     float3 p=in.world, n=normalize(in.normal), view=normalize(in.view);
     if(dot(n,view)<0) n=-n;
@@ -164,16 +189,18 @@ fragment float4 cabFragment(CabPixel in [[stage_in]],texture2d<float> lcd [[text
     float3 front=float3(0,1.5,1.49)-p;
     float wash=saturate(.48+.52*dot(n,normalize(side)))/(1+dot(side,side)*2);
     wash+=saturate(.5+.5*dot(n,normalize(front)))/(1+dot(front,front));
+    float sunlit=d.direct>.001 ? exteriorVisibility(p,sun.xyz,outside) : 1;
     float towards=saturate(.5+.43*p.x*sun.x);
     float3 bounce=d.ambient*(.35+.19*n.z+.88*wash);
-    bounce+=d.tint*d.direct*(.14+.48*towards)*(.28+wash);
+    bounce*=1-.18*d.direct*(1-sunlit);
+    bounce+=d.tint*d.direct*sunlit*(.14+.48*towards)*(.28+wash);
     float hood=smoothstep(.63,.92,p.y)*(1-smoothstep(.10,.26,p.x));
     bounce*=1-.33*hood*(1-smoothstep(1.16,1.28,p.z));
     float ao=.19+.81*in.ao;
     float3 light=base*(bounce+indoor)*ao;
     float nl=saturate(dot(n,sun.xyz));
     if(nl>0 && d.direct>.001) {
-        float lit=visibility(p,n,sun.xyz,map)*d.direct;
+        float lit=visibility(p,n,sun.xyz,map)*d.direct*sunlit;
         float gloss=pow(saturate(dot(reflected,sun.xyz)),clamp(2/pow(rough,4.0),4.0,320.0));
         light+=d.tint*lit*(base*nl*3.6+gloss*fresnel*3.5);
     }
@@ -191,4 +218,67 @@ fragment float4 cabFragment(CabPixel in [[stage_in]],texture2d<float> lcd [[text
     // Gentle shoulder keeps sunlit paint from clipping.
     light=light*(1+light*.21)/(1+light*.92);
     return float4(pow(max(light,float3(0)),float3(1.0/2.2)),1);
+}
+
+// Rain is fixed to physical pane coordinates. The same host clock determines
+// both the blade position and the last time each point was swept.
+vertex SkyVertex glassVertex(uint id [[vertex_id]],constant float4 &mapping [[buffer(2)]]) {
+    constexpr float2 points[]={{-1,-1},{3,-1},{-1,3}};
+    return {float4(points[id],.49,1),points[id]*mapping.xy+mapping.zw};
+}
+float3 dropHash(float2 id) {
+    float3 v=fract(id.xyx*float3(.1031,.1030,.0973));
+    v+=dot(v,v.yxz+33.33);
+    return fract((v.xxy+v.yzz)*v.zyx);
+}
+float segmentDistance(float2 p,float2 a,float2 b) {
+    float2 axis=b-a;
+    return length(p-a-axis*saturate(dot(p-a,axis)/dot(axis,axis)));
+}
+float4 drops(float2 p,float grid,float time,float since,float day) {
+    float2 cell=p*grid;
+    float3 rnd=dropHash(floor(cell));
+    float age=fract(time*(.25+floor(rnd.z*3)*.25)+rnd.x);
+    float2 q=fract(cell)-(.21+.58*rnd.xy);
+    q.y+=.16*smoothstep(.51,.97,age);
+    q.y*=.82;
+    float radius=(.045+.13*rnd.z)*smoothstep(.0,.16,age);
+    float r=length(q);
+    float aa=clamp(fwidth(r)*.5,.015,.12);
+    float coverage=(1-smoothstep(radius-aa,radius+aa,r))*smoothstep(0.,.09,age)
+                   *(1-smoothstep(.90,1.,age))*smoothstep(.04,.26,since-.88*rnd.y);
+    float2 u=q/max(radius,.01);
+    float glint=1-smoothstep(.12,.62,length(u-float2(-.25,.44)));
+    float brightness=.055+.80*glint+.55*smoothstep(.18,.86,-u.y);
+    return float4(float3(.88,.95,1)*brightness*(.39+.61*day),coverage*.79);
+}
+fragment float4 glassFragment(SkyVertex in [[stage_in]],constant float4 &sun [[buffer(0)]],
+                              constant float &time [[buffer(1)]],constant float4 &camera [[buffer(2)]]) {
+    float2 slope=float2(in.uv.x,(in.uv.y+.12)/camera.w)/cabFocal(camera.x);
+    float2 p=float2(camera.x,1.6)+1.52*slope;
+    float since=3;
+    float day=daylight(sun).day;
+    if(abs(p.x)>1.35) {
+        float depth=(copysign(1.35,slope.x)-camera.x)/slope.x;
+        p=float2(depth,1.6+depth*slope.y);
+    } else {
+        float2 pivot=float2(-.65,1.06);
+        float phase=fract(time*.5);
+        float angle=-1.02*cos(phase*6.2831853);
+        float2 hub=pivot+.56*float2(sin(angle),cos(angle));
+        float arm=segmentDistance(p,pivot,hub);
+        float blade=segmentDistance(p,hub-float2(0,.232),hub+float2(0,.232));
+        if(min(arm,blade)<.010 || distance(p,hub)<.022) {
+            float edge=smoothstep(.004,.010,min(arm,blade));
+            return float4(float3(.045,.055,.064)+.14*edge,1);
+        }
+        float theta=asin(clamp((p.x-pivot.x)/.56,-1.,1.));
+        if(abs(theta)<1.02 && abs(p.y-pivot.y-.56*cos(theta))<.232) {
+            float hit=acos(-theta/1.02)/6.2831853;
+            since=2*min(fract(phase-hit),fract(phase+hit));
+        }
+    }
+    float4 a=drops(p,19,time,since,day);
+    float4 b=drops(p+4.32,41,time,since,day);
+    return a.a>b.a ? a : b;
 }

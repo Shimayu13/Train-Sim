@@ -34,6 +34,7 @@ import Observation
         guard let frame = display(at:time) else { return nil }
         return motion.follow(frame, now:time)
     }
+    public func hostTime(_ local: Double) -> Double { local + (offset ?? 0) }
     private var offset: Double?
     private var bestRTT = Double.infinity
     private var ping: Double?

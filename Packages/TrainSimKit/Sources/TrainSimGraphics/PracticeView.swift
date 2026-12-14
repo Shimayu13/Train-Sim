@@ -64,6 +64,12 @@ public final class PracticeView: MTKView {
     private var step: Float = 0
     private var scaleY: Float = 1
     private var sun = CabLighting().sun
+    private var exteriorMap: (any MTLTexture)?
+    private var exteriorPipeline, glass: (any MTLRenderPipelineState)?
+    private var casters: (any MTLBuffer)?
+    private var casterCount = 0
+    private var lastShadowZ: Float?
+    public var glassClock: (@MainActor (Double) -> Double)?
     private var shadowDirty = true
     private var shadowMap: (any MTLTexture)?
     private var shadowPipeline: (any MTLRenderPipelineState)?
@@ -72,7 +78,13 @@ public final class PracticeView: MTKView {
         guard let gpu = device else { return }
         if mesh?.style != style || sun != lighting.sun || self.step != Float(step) {
             shadowDirty = true
+            lastShadowZ = nil
             sun = lighting.sun
+            #if os(macOS)
+            isPaused = lighting.sky != 2
+            enableSetNeedsDisplay = isPaused
+            preferredFramesPerSecond = 60
+            #endif
         }
         if mesh?.style != style { mesh = try CabMesh(style,gpu:gpu) }
         self.step = Float(step)
@@ -128,6 +140,12 @@ public final class PracticeView: MTKView {
         sky = try pipeline("sky")
         track = try pipeline("track")
         cab = try pipeline("cab")
+        let color = descriptor.colorAttachments[0]!
+        color.isBlendingEnabled = true
+        color.sourceRGBBlendFactor = .sourceAlpha
+        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        glass = try pipeline("glass")
         let shadow = MTLRenderPipelineDescriptor()
         shadow.depthAttachmentPixelFormat = .depth32Float
         shadow.vertexFunction = library.makeFunction(name:"sunVertex")
@@ -136,7 +154,12 @@ public final class PracticeView: MTKView {
         map.storageMode = .private
         map.usage = [.renderTarget,.shaderRead]
         shadowMap = gpu.makeTexture(descriptor:map)
-        guard shadowMap != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
+        shadow.vertexFunction = library.makeFunction(name:"exteriorVertex")
+        exteriorPipeline = try gpu.makeRenderPipelineState(descriptor:shadow)
+        map.width = 512
+        map.height = 512
+        exteriorMap = gpu.makeTexture(descriptor:map)
+        guard shadowMap != nil, exteriorMap != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         let pixel = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
         lcd = gpu.makeTexture(descriptor:pixel)
         var dark: UInt32 = 0xff21140d
@@ -147,9 +170,13 @@ public final class PracticeView: MTKView {
         depth = gpu.makeDepthStencilState(descriptor: test)
         queue = gpu.makeCommandQueue()
         let boxes = scenery(target: Float(target))
+        // Use the same world-space geometry as the view, excluding ground and sleepers.
+        let tall = boxes.filter { $0.center.y + $0.size.y*0.5 > 2.1 }
+        casterCount = tall.count
+        casters = gpu.makeBuffer(bytes:tall,length:casterCount * MemoryLayout<TrackBox>.stride)
         count = boxes.count
         buffer = gpu.makeBuffer(bytes: boxes, length: count * MemoryLayout<TrackBox>.stride)
-        guard depth != nil, queue != nil, buffer != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
+        guard depth != nil, queue != nil, buffer != nil, casters != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         isPaused = true
         #if os(macOS)
         enableSetNeedsDisplay = true
@@ -164,7 +191,28 @@ public final class PracticeView: MTKView {
     public override func draw(_ rect: CGRect) {
         guard let sky, let track, let command = queue?.makeCommandBuffer(),
               let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
-              let shadowMap else { return }
+              let shadowMap, let exteriorMap, let exteriorPipeline else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let position = positionAtDraw?(now) { meters = position }
+        var z = eye.position(frontMeters:meters).z
+        if lastShadowZ != z {
+            let outside = MTLRenderPassDescriptor()
+            outside.depthAttachment.texture = exteriorMap
+            outside.depthAttachment.loadAction = .clear
+            outside.depthAttachment.clearDepth = 1
+            outside.depthAttachment.storeAction = .store
+            guard let light = command.makeRenderCommandEncoder(descriptor:outside) else { return }
+            if sun.z > 0 {
+                light.setRenderPipelineState(exteriorPipeline)
+                light.setDepthStencilState(depth)
+                light.setVertexBuffer(casters,offset:0,index:1)
+                light.setVertexBytes(&sun,length:16,index:2)
+                light.setVertexBytes(&z,length:4,index:3)
+                light.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36,instanceCount:casterCount)
+            }
+            light.endEncoding()
+            lastShadowZ = z
+        }
         if shadowDirty, let mesh, let shadowPipeline {
             let caster = MTLRenderPassDescriptor()
             caster.depthAttachment.texture = shadowMap
@@ -195,12 +243,20 @@ public final class PracticeView: MTKView {
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.setRenderPipelineState(track)
         let aspect = Float(drawableSize.width / max(1, drawableSize.height)) * mapping.y / mapping.x
-        if let position = positionAtDraw?(ProcessInfo.processInfo.systemUptime) { meters = position }
+
         var camera = SIMD4(eye.position(frontMeters: meters), aspect)
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(buffer, offset: 0, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 36, instanceCount: count)
+        if let glass, sun.w == 2 {
+            var phase = Float((glassClock?(now) ?? now).truncatingRemainder(dividingBy:120))
+            encoder.setRenderPipelineState(glass)
+            encoder.setFragmentBytes(&phase,length:4,index:1)
+            encoder.setFragmentBytes(&camera,length:16,index:2)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+        }
         if let mesh, let cab, let lcd {
+            encoder.setFragmentTexture(exteriorMap,index:2)
             encoder.setRenderPipelineState(cab)
             encoder.setVertexBuffer(mesh.data,offset:16,index:1)
             encoder.setVertexBytes(&step,length:4,index:3)
