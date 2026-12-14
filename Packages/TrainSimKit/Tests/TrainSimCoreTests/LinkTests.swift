@@ -140,6 +140,16 @@ import TrainSimViewModel3D
     host.approve()
     display.approve()
     try await wait { phone.phase == .driving && pad.phase == .driving }
+    host.targets(true)
+    display.targets(true)
+    try await wait { phone.photographing && pad.photographing }
+    let measured = try #require(PhotoAlignment(ratio:0.75,horizon:0.46,gap:0.04,right:false))
+    phone.submit(measured)
+    try await wait { host.alignment == measured }
+    display.submit(measured)
+    display.targets(false)
+    host.targets(false)
+    try await wait { pad.alignment == measured && !pad.photographing && !phone.photographing }
     pad.request(4)
     #expect(!pad.pending)
     phone.request(3)
@@ -189,4 +199,48 @@ import TrainSimViewModel3D
     buffer.append(WindowSample(time:1.5,meters:0,lateral:-0.65,aspect:2,epoch:1))
     let stopped = try #require(buffer.display(at:1.65))
     #expect(motion.follow(stopped,now:1.65) == 0)
+}
+
+import SwiftUI
+
+@Test func trapezoidAlignment() throws {
+    for right in [false,true] {
+        var points:[CGPoint] = []
+        for screen in 0...1 {
+            for i in 0..<4 {
+                var x = i%2 == 0 ? 0.12 : 0.88
+                var y = i<2 ? 0.18 : 0.82
+                if screen == 1 {
+                    x = (right ? 1.04 : -0.79) + x*0.75
+                    y = 0.56+(y-0.46)*1.6
+                }
+                let z = 1+0.15*x+0.08*y
+                points.append(CGPoint(x:(260+320*x-16*y)/z,y:(80+25*x+150*y)/z))
+            }
+        }
+        let result = try #require(PhotoAlignment.solve(points))
+        #expect(result.right == right)
+        #expect(abs(result.ratio-0.75)<0.0001)
+        #expect(abs(result.horizon-0.46)<0.0001)
+        #expect(abs(result.gap-0.04)<0.0001)
+        let plane = CabAlignment(width:1200,height:900,ratio:result.ratio,gap:result.gap,aspect:3,horizon:result.horizon)
+        #expect(abs(plane.ratioForDesk(at:plane.deskY)-0.75)<0.0001)
+        #expect(abs(plane.bezel-64)<0.001)
+        #expect(abs(plane.roofY+plane.frontHeight-plane.deskY)<0.001)
+    }
+    #expect(PhotoAlignment.solve(Array(repeating:.zero,count:8)) == nil)
+}
+
+@Test @MainActor func alignmentImage() async throws {
+    let image = ImageRenderer(content:ZStack(alignment:.topLeading) {
+        Color.gray
+        AlignmentTargets(pad:false).frame(width:1200,height:400).offset(x:40,y:150)
+        AlignmentTargets(pad:true).frame(width:900,height:670).offset(x:1288,y:60)
+    }.frame(width:2240,height:800))
+    let cg = try #require(image.cgImage)
+    let measurement = await Task.detached { PhotoAlignment.detect(cg) }.value
+    let result = try #require(measurement)
+    #expect(abs(result.ratio-0.75)<0.02)
+    #expect(abs(result.horizon-314.0/670)<0.02)
+    #expect(abs(result.gap-0.04)<0.02)
 }

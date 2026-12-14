@@ -56,7 +56,9 @@ private struct Handset: View {
                 }
             } else {
                 if link.phase == .driving {
-                    if link.inputHeld {
+                    if link.photographing {
+                        MeasurePhoto(link:link)
+                    } else if link.inputHeld {
                         Label("接続中 ・ Macで再開または再試行",systemImage:"pause.circle")
                     } else {
                         MasterHandle(link: link).id(link.handleRevision)
@@ -150,4 +152,67 @@ private struct MasterHandle: View {
         }
         Text("上下にスライド ・ 指を離すと段を保持").font(.caption).foregroundStyle(.secondary)
     }
+}
+
+private struct MeasurePhoto: View {
+    let link: CabLink
+    @State private var camera = false
+    @State private var busy = false
+    @State private var note = "横向きでMacとiPadの8個の印をすべて写してください"
+    var body: some View {
+        VStack(spacing:22) {
+            Image(systemName:"camera.viewfinder").font(.largeTitle)
+            Text(note).multilineTextAlignment(.center)
+            if busy { ProgressView() }
+            Button("撮影して位置合わせ") {
+                Task {
+                    guard UIImagePickerController.isSourceTypeAvailable(.camera),
+                          await AVCaptureDevice.requestAccess(for:.video) else {
+                        note = "カメラの使用を許可してください。中止するにはMacの撮影中止を押します。"
+                        return
+                    }
+                    camera = true
+                }
+            }.buttonStyle(.borderedProminent).disabled(busy)
+        }.fullScreenCover(isPresented:$camera) {
+            CameraPhoto { image in
+                camera = false
+                guard let image else { return }
+                busy = true
+                Task {
+                    let result = await Task.detached { PhotoAlignment.detect(image) }.value
+                    busy = false
+                    guard link.photographing else { return }
+                    if let result {
+                        note = "iPadで位置を確認してください"
+                        link.submit(result)
+                    } else {
+                        note = "目印を認識できませんでした。両画面を平行に並べ、正面から反射を避けて撮り直してください。"
+                    }
+                }
+            }.ignoresSafeArea()
+        }
+    }
+}
+
+private struct CameraPhoto: UIViewControllerRepresentable {
+    let finish: (CGImage?) -> Void
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let finish: (CGImage?) -> Void
+        init(_ finish: @escaping (CGImage?) -> Void) { self.finish = finish }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey:Any]) {
+            finish((info[.originalImage] as? UIImage)?.cgImage)
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+    func makeUIViewController(context:Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraFlashMode = .off
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller:UIImagePickerController,context:Context) {}
 }

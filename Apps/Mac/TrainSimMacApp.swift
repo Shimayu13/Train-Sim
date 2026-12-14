@@ -72,6 +72,7 @@ private struct Cab: View {
     }
 
     private func reset() {
+        if link.photographing { targets(false) }
         epoch += 1
         lastSent = 0
         displayMeters = 0
@@ -121,6 +122,12 @@ private struct Cab: View {
         displayMeters = pad.display(at:now)?.meters ?? run.position
     }
 
+    private func targets(_ visible: Bool) {
+        link.targets(visible)
+        pad.targets(visible)
+        focused = true
+    }
+
     @ViewBuilder private var padControls: some View {
         switch pad.phase {
         case .idle:
@@ -131,8 +138,12 @@ private struct Cab: View {
             Button("iPad承認") { pad.approve(); lastSent = 0; focused = true }
             Button("拒否") { pad.close() }
         case .driving:
+            if link.phase == .driving {
+                Button(link.photographing ? "撮影中止" : "写真調整") { targets(!link.photographing) }
+                    .disabled(!link.photographing && (run.speed != 0 || run.step != 0 || !active))
+            }
             Button("iPad切断") { pad.close(); focused = true }
-            Button(guide ? "線を隠す" : "水平線") { guide.toggle(); focused = true }
+            Button(guide ? "線を隠す" : "位置合わせ") { guide.toggle(); focused = true }
         default:
             Button("iPad受付中止") { pad.close() }
         }
@@ -270,13 +281,25 @@ private struct Cab: View {
                         .overlay { Windshield(profile: run.profile).allowsHitTesting(false) }
                         .overlay {
                             if guide && pad.phase == .driving {
-                                GeometryReader { size in
-                                    Rectangle().fill(.yellow.opacity(0.85)).frame(height:2)
-                                        .offset(y:size.size.height*0.56)
+                                Canvas { context, size in
+                                    let w = size.width, h = size.height
+                                    func line(_ a: CGPoint, _ b: CGPoint, _ color: Color) {
+                                        var path = Path()
+                                        path.addLines([a,b])
+                                        context.stroke(path,with:.color(.black.opacity(0.6)),lineWidth:4)
+                                        context.stroke(path,with:.color(color),lineWidth:2)
+                                    }
+                                    line(CGPoint(x:0,y:h*0.56),CGPoint(x:w,y:h*0.56),.yellow)
+                                    line(CGPoint(x:0,y:h-1),CGPoint(x:w,y:h-1),.cyan)
+                                    for x in [0.0,w] {
+                                        let dx = min(w*0.2,h*0.35)
+                                        line(CGPoint(x:x,y:h*0.35),CGPoint(x:x == 0 ? dx : w-dx,y:h*0.35+dx*0.45),.pink)
+                                    }
                                 }.allowsHitTesting(false)
                             }
                         }
                         .overlay { overlay }
+                        .overlay { if pad.photographing { AlignmentTargets(pad:false) } }
                     Console(run: run, cars: formation.cars(run.profile))
                         .frame(height: height)
                 }
@@ -315,6 +338,14 @@ private struct Cab: View {
                 link.synchronizeHandle(step: run.step, held: true)
             }
         }
+        .onChange(of:link.alignment) { _, value in
+            guard let value, pad.photographing else { return }
+            pad.submit(value)
+            targets(false)
+        }
+        .onChange(of:pad.phase) { _,phase in if phase != .driving && link.photographing { targets(false) } }
+        .onChange(of:link.phase) { _,phase in if phase != .driving && pad.photographing { targets(false) } }
+        .onChange(of:pad.guidesVisible) { _,visible in guide = visible }
         .onDisappear { link.close(); pad.close() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             if active {

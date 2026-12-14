@@ -361,7 +361,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Macに表示された接続用QRコードを読み取ります。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "接続用QRコードを読み取り、MacとiPadの画面位置を写真から調整します。";
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = Shimayu.TrainSim.Phone;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -382,7 +382,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Macに表示された接続用QRコードを読み取ります。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "接続用QRコードを読み取り、MacとiPadの画面位置を写真から調整します。";
 				PRODUCT_BUNDLE_IDENTIFIER = Shimayu.TrainSim.Phone;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

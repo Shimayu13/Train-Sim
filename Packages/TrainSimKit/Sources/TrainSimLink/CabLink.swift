@@ -185,7 +185,38 @@ import Observation
         send(.command,next)
     }
 
-    private enum Kind: UInt8 { case ready, command, accepted, pulse, echo, window, hold, resume, synchronized }
+    public private(set) var guidesVisible = false
+    public func showGuides(_ visible: Bool) {
+        guard viewport, !host, phase == .driving else { return }
+        send(visible ? .guideOn : .guideOff)
+    }
+
+    public private(set) var photographing = false
+    public private(set) var alignment: PhotoAlignment?
+    private var parts: [UInt8] = []
+
+    public func targets(_ visible: Bool) {
+        guard host, phase == .driving else { return }
+        photographing = visible
+        alignment = nil
+        parts.removeAll()
+        send(visible ? .marksOn : .marksOff)
+    }
+
+    public func submit(_ result: PhotoAlignment) {
+        guard phase == .driving, photographing else { return }
+        var packet = Data()
+        if viewport && host {
+            packet.append(Kind.measure.rawValue)
+            packet.append(contentsOf:result.bytes)
+            packet.append(Data(count:WindowSample.packetSize-packet.count))
+        } else if !viewport && !host {
+            for byte in result.bytes { packet.append(contentsOf:[Kind.measure.rawValue,byte]) }
+        } else { return }
+        socket?.send(content:packet,completion:.idempotent)
+    }
+
+    private enum Kind: UInt8 { case ready, command, accepted, pulse, echo, window, hold, resume, synchronized, guideOn, guideOff, marksOn, marksOff, measure }
     private func send(_ kind: Kind,_ value: Int = 0) {
         if viewport {
             let now = ProcessInfo.processInfo.systemUptime
@@ -201,12 +232,23 @@ import Observation
     }
 
     private func receiveWindow(_ data: Data) {
+        if !host, phase == .driving && photographing, data.first == Kind.measure.rawValue {
+            alignment = PhotoAlignment(bytes:Array(data.dropFirst().prefix(6)))
+            return
+        }
         guard let sample = WindowSample(packet:data), let kind = Kind(rawValue:data[0]) else { close(); return }
         let now = ProcessInfo.processInfo.systemUptime
         switch (host,phase,kind) {
         case (false,.waiting,.ready):
             phase = .driving
             send(.pulse)
+        case (false,.driving,.marksOn), (false,.driving,.marksOff):
+            photographing = kind == .marksOn
+            if photographing { alignment = nil }
+            return
+        case (true,.driving,.guideOn), (true,.driving,.guideOff):
+            guidesVisible = kind == .guideOn
+            return
         case (false,.driving,.window):
             if offset == nil { offset = sample.time - now }
             if geometry?.aspect != sample.aspect || geometry?.style != sample.style || geometry?.lateral != sample.lateral {
@@ -243,11 +285,24 @@ import Observation
                     if self.socket === connection { self.read(connection) }
                     return
                 }
+                if self.host, self.phase == .driving, data.first == Kind.measure.rawValue {
+                    if self.photographing {
+                        self.parts.append(data[1])
+                        if self.parts.count == 6 {
+                            self.alignment = PhotoAlignment(bytes:self.parts)
+                            self.parts.removeAll()
+                        }
+                    }
+                    self.read(connection)
+                    return
+                }
                 guard
                       let kind = Kind(rawValue:data.first!), data.last! <= 13,
                       ContinuousClock.now < self.deadline else { self.close("通信終了"); return }
                 let value = Int(data.last!) - 8
                 switch (self.host,self.phase,kind) {
+                case (false,.driving,.marksOn), (false,.driving,.marksOff):
+                    self.photographing = kind == .marksOn
                 case (false,.waiting,.ready): self.phase = .driving
                 case (_, .driving,.pulse): self.send(.echo)
                 case (_, .driving,.echo): break
@@ -281,6 +336,10 @@ import Observation
 
     public func close(_ reason: String = "") {
         buffer = WindowBuffer()
+        photographing = false
+        alignment = nil
+        parts.removeAll()
+        guidesVisible = false
         geometry = nil
         motion = ViewMotion()
         bestRTT = .infinity
