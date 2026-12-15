@@ -146,3 +146,31 @@ import Testing
     #expect(Formation.combined.cars(.e233).filter(\.motor).map(\.number) == ["2","3","6","7","8","9","12","13"])
     #expect(Formation.combined.cars(.e231).filter(\.motor).map(\.number) == ["2","3","8","9","12","13"])
 }
+
+@Test func formationSamplesGradeAndUnsignedCurvature() {
+    var samples = [SIMD4<Float>](repeating: .zero, count: 200)
+    samples[60] = SIMD4(0,0.004,0,0.002)
+    samples[61] = SIMD4(0,0.006,0,0.002)
+    samples[40] = SIMD4(0,-0.001,0,-0.002)
+    samples[41] = samples[40]
+    let pair = PracticeRun.routeLoad(samples, front:20.5, cars:2)
+    #expect(abs(pair.grade - 2) < 0.0001)
+    #expect(abs(pair.curve - 9.80665*0.0012) < 0.000001)
+    let long = PracticeRun.routeLoad(samples, front:20.5, cars:15)
+    #expect(abs(long.grade*15 - pair.grade*2) < 0.0001)
+}
+
+@Test func routeResistanceAffectsPowerCoastingAndBraking() {
+    let route = [SIMD4<Float>](repeating: SIMD4(0,0.003,0,-0.002), count: 1200)
+    var level = PracticeRun()
+    level.select(5)
+    for _ in 0..<1200 { level.advance() }
+    for step in [5,0,-5] {
+        var reference = level
+        reference.select(step)
+        var loaded = reference
+        loaded.advance(route:route,cars:5)
+        reference.advance()
+        #expect(abs(reference.acceleration-loaded.acceleration - PracticeRun.gravity(gradePermille:3) - 9.80665*0.0012) < 0.000001)
+    }
+}

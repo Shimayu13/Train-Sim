@@ -119,6 +119,15 @@ scene.camera=fly
 scene.render.filepath=str(folder/'Yokosuka.png')
 bpy.ops.render.render(write_still=True)
 
+bpy.ops.object.camera_add(location=track_view(4760,-12,65))
+cross=bpy.context.object
+cross.name='Totsuka south crossover'
+cross.rotation_euler=(track_view(4893,1,3)-cross.location).to_track_quat('-Z','Y').to_euler()
+cross.data.lens=51
+scene.camera=cross
+scene.render.filepath=str(folder/'Totsuka-Cross.png')
+bpy.ops.render.render(write_still=True)
+
 # Station throat looking north along the four islands.
 cam.location=(33,22,65)
 cam.rotation_euler=(Vector((67,196,1))-cam.location).to_track_quat('-Z','Y').to_euler()

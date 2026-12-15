@@ -74,6 +74,8 @@ public final class PracticeView: MTKView {
     private var wetScene: (any MTLTexture)?
     private var exteriorMap: (any MTLTexture)?
     private var exteriorPipeline, glass: (any MTLRenderPipelineState)?
+    // The Mac simulation uses the same immutable metre samples as the renderer.
+    public private(set) static var routeProfiles: [SIMD4<Float>] = []
     private var route: OfunaPack?
     private var lastShadowZ: Float?
     public var glassClock: (@MainActor (Double) -> Double)?
@@ -171,7 +173,9 @@ public final class PracticeView: MTKView {
         test.isDepthWriteEnabled = true
         depth = gpu.makeDepthStencilState(descriptor: test)
         queue = gpu.makeCommandQueue()
-        route = try OfunaPack(gpu:gpu)
+        let pack = try OfunaPack(gpu:gpu)
+        route = pack
+        Self.routeProfiles = pack.profiles
         guard depth != nil, queue != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         isPaused = true
         #if os(macOS)

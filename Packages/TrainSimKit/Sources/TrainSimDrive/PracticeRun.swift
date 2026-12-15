@@ -20,7 +20,7 @@ public enum TrainProfile: String, CaseIterable, Sendable {
     }
 }
 
-/// M1 artificial track. SI units; the coefficients are for practice only.
+/// SI units. Route resistance coefficients are provisional.
 public struct PracticeRun: Sendable {
     public enum Result: Equatable, Sendable {
         case arrived(error: Double)
@@ -83,7 +83,29 @@ public struct PracticeRun: Sendable {
         9.80665 * sin(atan(gradePermille / 1000))
     }
 
-    public mutating func advance(gradePermille: Double = 0) {
+    /// M3A4 fields are height, grade ratio, bank and signed curvature (1/m).
+    /// Equal car weights, 20 m pitch. Approach behind the pack is level.
+    static func routeLoad(_ samples: [SIMD4<Float>], front: Double, cars: Int)
+        -> (grade: Double, curve: Double) {
+        guard cars > 0, samples.count > 1 else { return (0,0) }
+        var grade = 0.0, curvature = 0.0
+        for car in 0..<cars {
+            let t = front + 50 - (Double(car) + 0.5)*20
+            guard t >= 0, t < Double(samples.count-1) else { continue }
+            let i = Int(t)
+            let v = samples[i] + (samples[i+1]-samples[i])*Float(t-Double(i))
+            grade += Double(v.y)
+            curvature += abs(Double(v.w))
+        }
+        return (1000*grade/Double(cars), 9.80665*0.6*curvature/Double(cars))
+    }
+
+    public mutating func advance(route: [SIMD4<Float>], cars: Int) {
+        let load = Self.routeLoad(route, front: position, cars: cars)
+        advance(gradePermille: load.grade, curveResistance: load.curve)
+    }
+
+    public mutating func advance(gradePermille: Double = 0, curveResistance: Double = 0) {
         guard result == nil else { return }
         updateGauges()
         // Published rates describe net changes on level track. Do not subtract
@@ -97,7 +119,7 @@ public struct PracticeRun: Sendable {
         if step < 0 && effort > 0 { effort = 0 }
         effort += (targetEffort - effort) * (1 - exp(-Self.dt / 0.32))
         let motion = Self.integrate(speed: speed,
-            acceleration: effort - resistance - Self.gravity(gradePermille: gradePermille),
+            acceleration: effort - resistance - curveResistance - Self.gravity(gradePermille: gradePermille),
             duration: Self.dt)
         position += motion.distance
         acceleration = (motion.speed - speed) / Self.dt

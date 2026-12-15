@@ -144,7 +144,10 @@ private struct Cab: View {
             pauseReason = "処理遅延のため一時停止"
             return
         }
-        for _ in 0..<ticks { run.advance() }
+        let cars = formation.cars(run.profile).count
+        let route = PracticeView.routeProfiles
+        guard !route.isEmpty else { return }
+        for _ in 0..<ticks { run.advance(route: route, cars: cars) }
     }
 
     private func syncWindow() {

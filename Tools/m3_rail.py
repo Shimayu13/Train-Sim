@@ -21,15 +21,18 @@ def fields(data):
         if t==0: v=uint(it)
         else:v=bytes(next(it) for _ in range(uint(it) if t==2 else {1:8,5:4}[t]))
         yield k>>3,v
-def read(path,y,tile_x=58168):
+def read(path,y,tile_x=58168,layer=b'RailCL'):
     for k,l in fields(path.read_bytes()):
         if k!=3:continue
         d=dict(fields(l))
-        if d[1]!=b'RailCL':continue
+        if d[1]!=layer:continue
         for key,f in fields(l):
             if key!=2:continue
             g=iter(nums(dict(fields(f))[4]));x=z=0;line=[]
             for cmd in g:
+                if cmd&7==1 and line and layer!=b'RailCL':
+                    yield line
+                    line=[]
                 if cmd&7==7:continue
                 for _ in range(cmd>>3):
                     a,b=next(g),next(g)
