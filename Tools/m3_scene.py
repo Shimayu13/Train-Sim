@@ -12,9 +12,10 @@ offset=16+32*int.from_bytes(pack[4:8],'little')
 values=np.frombuffer(pack[:-118*4],'<u4',offset=offset).reshape(-1,3,4)
 bits=values[:,:,3]
 surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
+surface[(surface>=32)&(surface<128)]=0
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete']):
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete','Tactile tiles']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -59,6 +60,31 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
         tex.layer_name='Paint'
     tex.location=(-500,300)
     tree.links.new(tex.outputs['Color'],shader.inputs['Base Color'])
+    if k==12:
+        shader.inputs['Base Color'].default_value=(.92,.51,.038,1)
+        for link in list(shader.inputs['Base Color'].links):
+            tree.links.remove(link)
+        uv=mesh.uv_layers.new()
+        grid=np.column_stack((((colors>>16)&255)*5/255,((colors>>8)&255)*30/255))
+        uv.data.foreach_set('uv',grid.astype('f').ravel())
+        studs=tree.nodes.new('ShaderNodeTexVoronoi')
+        studs.voronoi_dimensions='2D'
+        studs.inputs['Scale'].default_value=1
+        studs.inputs['Randomness'].default_value=0
+        uvShift=tree.nodes.new('ShaderNodeVectorMath')
+        uvShift.operation='ADD'
+        uvShift.inputs[1].default_value=(.5,.5,0)
+        tree.links.new(tree.nodes.new('ShaderNodeTexCoord').outputs['UV'],uvShift.inputs[0])
+        tree.links.new(uvShift.outputs[0],studs.inputs['Vector'])
+        ramp=tree.nodes.new('ShaderNodeValToRGB')
+        ramp.color_ramp.elements[0].position=.14
+        ramp.color_ramp.elements[1].position=.23
+        bump=tree.nodes.new('ShaderNodeBump')
+        bump.inputs['Distance'].default_value=.005
+        bump.invert=True
+        tree.links.new(studs.outputs['Distance'],ramp.inputs[0])
+        tree.links.new(ramp.outputs[0],bump.inputs['Height'])
+        tree.links.new(bump.outputs[0],shader.inputs['Normal'])
     if k==11:
         coord=tree.nodes.new('ShaderNodeTexCoord')
         size=tree.nodes.new('ShaderNodeVectorMath')
@@ -145,6 +171,7 @@ def track_view(t,x,z):
     return Vector((e+x*dn,n-x*de,z))
 height_profile=np.frombuffer(pack,dtype="<f4",offset=16+route.nbytes,count=route.size).reshape(-1,4)
 for name,t,x,z,target,tx,tz in [
+    ('Paving',5070,-2.55,1.95,5072,-2.25,1.1),
     ('Canopy',5027,0,2.7,5054,-2,3.45),
     ('Platform',5075,0,2.7,5083,-2,3.15),
     ('Totsuka2',5083,0,3.64,5083,-3.37,3.7),

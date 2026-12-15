@@ -32,15 +32,30 @@ float3 relativePoint(float3 p,float4 pose,float4 profile) {
     float vertical=(y-profile.y*z)*scale.x;
     return float3((x+profile.z*vertical)*scale.y,(vertical-profile.z*x)*scale.y,(z+profile.y*y)*scale.x);
 }
+// Material codes 32..127 encode passenger group and bend weight. UV atlases use bit 7.
+float3 passengerPose(RoutePoint v,float2 crowd) {
+    float3 p=float3(v.position);
+    uint code=v.tint.w;
+    if(code<32 || code>=128) return p;
+    uint group=code&15u;
+    if(float(group)>=crowd.y) return float3(0.0);
+    float bend=float((code-32u)>>4)*.2;
+    float phase=float(group)*2.39996;
+    float t=crowd.x*(.82+.055*float(group))+phase;
+    p.xz+=bend*float2(.024*sin(t),.017*cos(t*.73));
+    p.y+=bend*bend*.006*sin(t*1.74);
+    return p;
+}
 vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[buffer(0)]],
                                device const RoutePoint *points [[buffer(1)]],
-                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]]) {
+                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]]) {
     RoutePoint v=points[id];
-    float3 world=float3(v.position);
+    float3 world=passengerPose(v,crowd);
     float3 p=relativePoint(world,pose,profile)-float3(camera.xy,0);
     float2 front=cabFocal(camera.x)*float2(p.x,camera.w*p.y)-float2(0,.12*p.z);
     uint bits=as_type<uint>(v.tint);
     uint surface=(bits>>31)!=0 ? 4u+((bits>>30)&1u) : uint(v.tint.w);
+    if(surface>=32) surface=0;
     float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
     return {float4((front-mapping.zw*p.z)/mapping.xy,1.0002*p.z-.10,p.z),
             float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface};
@@ -82,6 +97,13 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float3 normal=cross(dfdx(in.world),dfdy(in.world));
         float span=abs(normal.x)>abs(normal.z) ? in.world.z : in.world.x;
         paint=balconyTile.sample(tiled,float2(span/27.,1.-(in.world.y+.42)/19.)).rgb;
+    } else if(in.kind==12) {
+        float2 grid=in.color.rg*float2(5.,30.);
+        float2 q=fract(grid)-.5;
+        float fade=1.-smoothstep(.35,1.25,max(length(dfdx(grid)),length(dfdy(grid))));
+        float stud=1.-smoothstep(.15,.23,length(q));
+        float seam=1.-smoothstep(.005,.032,abs(fract(in.color.g*6.+.5)-.5));
+        paint=float3(.97,.74,.22)*(1.+fade*(stud*(.15-q.y*2.5)-.37*seam));
     } else if(in.kind==11) {
         constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
         float3 normal=abs(cross(dfdx(in.world),dfdy(in.world)));
@@ -184,8 +206,8 @@ float3 exteriorSpace(float3 p,float3 sun) {
     return q;
 }
 vertex float4 exteriorVertex(uint id [[vertex_id]],device const RoutePoint *points [[buffer(1)]],
-                            constant float4 &sun [[buffer(2)]],constant float4 &pose [[buffer(3)]],constant float4 &profile [[buffer(5)]]) {
-    float3 p=relativePoint(float3(points[id].position),pose,profile);
+                            constant float4 &sun [[buffer(2)]],constant float4 &pose [[buffer(3)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]]) {
+    float3 p=relativePoint(passengerPose(points[id],crowd),pose,profile);
     return float4(exteriorSpace(float3(p.x,p.z,p.y-1.05),sun.xyz),1);
 }
 float exteriorVisibility(float3 p,float3 sun,depth2d<float> map) {

@@ -21,11 +21,11 @@ def service_strip(beam,point,emit,ground,edge,start,end,skip):
         if any(s-3<=z<s+6 for z in skip):
             continue
         if rng.random()<.46:
-            for _ in range(8):
+            for _ in range(12):
                 t=s+rng.uniform(0,3.8)
                 a=edge(t)-rng.uniform(1.30,1.63)
                 for sign in (-1,1):
-                    emit(ground,[point(a-.064,-.16,t),point(a+.064,-.16,t+.09),
+                    emit(ground,[point(a-.025,-.16,t),point(a+.025,-.16,t+.045),
                          point(a+sign*.11,rng.uniform(-.04,.19),t+.12)],
                          rng.choice((0x76853f,0x576737,0x958951)),6)
 

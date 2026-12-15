@@ -70,6 +70,7 @@ public final class PracticeView: MTKView {
     private var lcd: (any MTLTexture)?
     private var step: Float = 0
     private var scaleY: Float = 1
+    private var crowdLimit: Float = 10
     private var sun = CabLighting().sun
     private var wetScene: (any MTLTexture)?
     private var exteriorMap: (any MTLTexture)?
@@ -90,8 +91,14 @@ public final class PracticeView: MTKView {
             shadowDirty = true
             lastShadowZ = nil
             sun = lighting.sun
+            switch lighting.hour {
+            case 7...9,17...19: crowdLimit = 16
+            case 5,22: crowdLimit = 4
+            case 6: crowdLimit = 7
+            default: crowdLimit = 10
+            }
             #if os(macOS)
-            isPaused = lighting.sky != 2
+            isPaused = lighting.sky != 2 && !(4810...5359).contains(meters)
             enableSetNeedsDisplay = isPaused
             preferredFramesPerSecond = 60
             #endif
@@ -130,7 +137,16 @@ public final class PracticeView: MTKView {
         didSet { invalidateFrame() }
     }
     public var meters: Double = 0 {
-        didSet { if meters != oldValue { invalidateFrame() } }
+        didSet {
+            #if os(macOS)
+            let visible = 4810.0...5359.0
+            if visible.contains(meters) != visible.contains(oldValue) {
+                isPaused = sun.w != 2 && !visible.contains(meters)
+                enableSetNeedsDisplay = isPaused
+            }
+            #endif
+            if meters != oldValue { invalidateFrame() }
+        }
     }
 
     public func prepare(target: Double) throws {
@@ -229,7 +245,8 @@ public final class PracticeView: MTKView {
         if simd_distance(skyLight,shadowSun) > 0.008 { shadowDirty = true }
         if shadowDirty { shadowSun = skyLight }
         skyLight = shadowSun
-        if lastShadowZ != z {
+        var crowd = SIMD2<Float>(Float(glassClock?(now) ?? now), crowdLimit)
+        if lastShadowZ != z || (4810...5359).contains(meters) {
             let outside = MTLRenderPassDescriptor()
             outside.depthAttachment.texture = exteriorMap
             outside.depthAttachment.loadAction = .clear
@@ -240,6 +257,7 @@ public final class PracticeView: MTKView {
                 light.setRenderPipelineState(exteriorPipeline)
                 light.setDepthStencilState(depth)
                 light.setVertexBuffer(route.mesh,offset:0,index:1)
+                light.setVertexBytes(&crowd,length:8,index:6)
                 light.setVertexBytes(&skyLight,length:16,index:2)
                 light.setVertexBytes(&pose,length:16,index:3)
                 light.setVertexBytes(&profile,length:16,index:5)
@@ -306,6 +324,7 @@ public final class PracticeView: MTKView {
         var camera = SIMD4(eye.position(frontMeters: meters), aspect)
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(route.mesh,offset:0,index:1)
+        encoder.setVertexBytes(&crowd,length:8,index:6)
         encoder.setVertexBytes(&pose,length:16,index:4)
         encoder.setVertexBytes(&profile,length:16,index:5)
         for shadows in [true,false] {

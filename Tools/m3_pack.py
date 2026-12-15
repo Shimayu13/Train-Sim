@@ -199,6 +199,9 @@ for f in sorted((folder/'north').glob('*.b3dm'))+sorted(folder.glob('14115-*.b3d
         height=np.zeros(len(lod))
         np.maximum.at(height,ids,xyz[:,2])
         blocks=np.unique(ids[used & (distance>175)&(distance<500)&(delta>30)&(delta<145)&(height[ids]>21)])
+        # Use the existing photo tile only on taller apartment-scale blocks near Totsuka.
+        residential=np.unique(ids[used & (distance>3950)&(distance<4900)&(delta<145)&(height[ids]>24)])
+        blocks=np.union1d(blocks,residential)
         print('BALCONIES',f.stem,blocks)
         tris=xyz[selected]
         normals=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])
@@ -438,7 +441,16 @@ def island(index,left,right):
         slab(.33,1.52,0xaca9a3 if index<5 else 0x96918a)
         for side in (-1,1):
             stripe(side,.12,1.11,.22,.04,0xe6e2db)
-            stripe(side,.57,1.11,.36,.045,0xf6bf42)
+            stripe(side,.57,1.11,.36,.045,0xe6ad24)
+            stripe(side,.788,1.123,.04,.035,0xf0b32a)
+            # Normalised UV in the red and green channels. Six panels per 2 m.
+            def paving(u,d):
+                cx,width=section(d)
+                return point(cx+side*(width/2-.39-u*.36),1.134,d)
+            for u,d in ((0,s),(1,s),(1,finish),(0,s),(1,finish),(0,finish)):
+                emit(ground,[paving(u,d)],(u*255<<16)|(round((d-s)*127.5)<<8),12)
+        if s%4==start%4:
+            beam(x,1.092,s,w-1.76,.004,s+.014,0x655f57)
         if (index<5 and s<end-12) or (index>=5 and start+4<=s<end-16):
             y=4.78 if index<5 else 5.04
             opening=index>=5 and (5172<=s<=5191 or 5204<=s<=5209 or 5246<=s<=5265)
@@ -715,6 +727,15 @@ for z in range(80,5000,7):
         r=h*rng.uniform(.25,.53)
         center=h*rng.uniform(.56,.96)
         ring=[point(a+r*math.cos(t),center+r*rng.uniform(-.3,.3),b+r*math.sin(t)) for t in np.arange(6)*math.pi/3]
+        # Irregular secondary leaf sprays around each crown.
+        for i in (0,2,4):
+            theta=i*math.pi/3+j
+            dx,dz=math.cos(theta),math.sin(theta)
+            tip=point(a+dx*r*.97,center+.39*r,b+dz*r*.97)
+            for sign in (-1,1):
+                emit(casters,[tip,point(a+dx*r*.52,center+.69*r,b+dz*r*.52),
+                    point(a+(dx*.64+dz*.36*sign)*r,center-.25*r,b+(dz*.64-dx*.36*sign)*r)],
+                    (0x68804a,0x506e3b,0x435a33)[i//2],6)
         for k in range(6):
             col=[0x597541,0x445f36,0x647d41,0x3c633b][(k+j+z)%4]
             emit(casters,[ring[k-1],ring[k],point(a,center+r,b)],col,6)
