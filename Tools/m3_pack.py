@@ -253,13 +253,16 @@ for x,border in [(-120,-900),(120,1200)]:
         quad(ground,a,b,(border,-.45,b[2]),(border,-.45,a[2]),0x797f60,2)
     a,b=bank(x,-21,-.45),bank(x,21,-.45)
     quad(ground,a,b,(border,-.45,b[2]),(border,-.45,a[2]),0x797f60,2)
-for x in (-19.25,-12,0,4.4,16.4):
-    width=8.55 if x==-19.25 else 4.15
-    z=5064+.39*x
-    beam(x,-.88,z-24,width,1.14,z+24,0x77828b)
-    for sign in (-1,1):
-        beam(x+sign*(width/2-.1),-.22,z-24,.2,1.35,z+24,0x5596ba)
-        beam(x,-3.94,z+sign*20,width,6.88,z+sign*20+1,0x878784)
+# Separate bridge decks follow the station fan rather than fixed offsets.
+for road in (*freight,up,0,roads[2],roads[7]):
+    z=5064+.39*lateral(road,5064)
+    for a in np.arange(z-24,z+24,4):
+        x,x2=lateral(road,a),lateral(road,a+4)
+        beam(x,-.88,a,4,1.14,a+4,0x77828b,ex=x2)
+        for sign in (-1,1):
+            beam(x+sign*1.88,-.22,a,.18,1.35,a+4,0x5596ba,ex=x2+sign*1.88)
+    for t in [z-20,z+20]:
+        beam(lateral(road,t),-3.94,t,4,6.88,t+1,0x878784)
 
 def along(x,y,s,w,h,end,col,dx=0,**kwargs):
     def z(t):
@@ -341,41 +344,71 @@ def portal(left,right,s):
         for z in (s,s+.12):
             quad(casters,point(x,a-.05,z),point(x2,b-.05,z),
                  point(x2,b+.05,z),point(x,a+.05,z),0x717a7c)
-def suspension(x,s):
-    along(x,6.7,s,.08,1,s+.1,0x444645)
-    for j in range(4):along(x,6.96+.055*j,s-.02,.17,.03,s+.13,0xe1ddd1)
+from m3_catenary import supports,limit,contact
+def suspension(r,s,side,top):
+    # Insulator string, contact arm and inclined brace.
+    along(r,(6.3+top)/2,s,.07,top-6.3,s+.1,0x444645)
+    if top>6.6:
+        for j in range(4):along(r,top-.23+.055*j,s-.02,.17,.03,s+.13,0xe1ddd1)
+    along(r,6.3,s,.75,.05,s+.08,0x65676a,-side*.34)
+    along(r,5.92,s,.055,.8,s+.08,0x474e52,-side*.68)
+    along(r,5.53,s,.89,.05,s+.08,0x65676a,-side*.28)
+    along(r,5.44,s,.04,.17,s+.08,0x494b4b,side*.14)
+    for t in (s,s+.06):
+        quad(casters,point(lateral(r,t)-side*.68,5.55+elevation(r,t),t),
+             point(lateral(r,t)-side*.68,5.64+elevation(r,t),t),
+             point(lateral(r,t),6.36+elevation(r,t),t),
+             point(lateral(r,t),6.27+elevation(r,t),t),0x777e7d)
 
-for s in range(-30,5650,40):
+def wire_span(r,s,b,index):
+    # Interpolate both cables in world space. Hangers share their endpoints.
+    start=point(lateral(r,s)+contact(index,r,s),5.36+elevation(r,s),s)
+    end=point(lateral(r,b)+contact(index+1,r,b),5.36+elevation(r,b),b)
+    a=np.array(start)
+    delta=np.array(end)-a
+    def cable(p,q,w):
+        x=np.array([w,0.,0.])
+        y=np.array([0.,w,0.])
+        quad(casters,p-x,p+x,q+x,q-x,0x343739)
+        quad(casters,p-y,p+y,q+y,q-y,0x343739)
+    cable(a,a+delta,.016)
+    prev=a+[0,.94,0]
+    steps=max(2,math.ceil((b-s)/5))
+    for j in range(1,steps+1):
+        u=j/steps
+        p=a+u*delta
+        q=p+[0,.94-4*u*(1-u)*.32*((b-s)/40)**2,0]
+        cable(prev,q,.016)
+        if j<steps:
+            quad(casters,p-[.012,0,0],p+[.012,0,0],q+[.012,0,0],q-[.012,0,0],0x484842)
+        prev=q
+
+poles=supports(line,offsets,profile,lift)
+print('CHECK overhead spans',len(poles)-1,min(np.diff(poles)),max(np.diff(poles)))
+for index,(s,b) in enumerate(zip(poles,poles[1:])):
     left,right=boundary(s)-2.7,lateral(active(s)[-1],s)+2.7
-    for x in [left,right]:
-        beam(x,3.65,s,.24,8.2,s+.24,0x777e7d)
-        beam(x,.05,s-.09,.44,1,s+.34,0xb0afaa)
-    # Split overhead portals beside the upper deck on the approaches.
-    if 490<=s<=850 or (1410<=s<2480 and elevation(up,s)<9.4):
-        cx=branch(s) if s<900 else lateral(up,s)
-        for x in (cx-2.35,cx+2.35):
-            beam(x,3.65,s,.16,8.2,s+.16,0x777e7d)
-        for l,r in ((left,cx-2.35),(cx+2.35,right)):
-            beam((l+r)/2,7.4,s,r-l,.4,s+.16,0x657073)
-    else:
-        portal(left,right,s)
+    under_station=5190<=s<=5248
+    if not under_station:
+        for x in [left,right]:
+            beam(x,3.65,s,.24,8.2,s+.24,0x777e7d)
+            beam(x,.05,s-.09,.44,1,s+.34,0xb0afaa)
+        # Leave a gap above climbing decks until the soffit clears the truss.
+        if 480<=s<=850 or (1410<=s<2480 and elevation(up,s)<9.4):
+            cx=branch(s) if s<900 else lateral(up,s)
+            for x in (cx-2.35,cx+2.35):
+                beam(x,3.65,s,.16,8.2,s+.16,0x777e7d)
+            for l,r in ((left,cx-2.35),(cx+2.35,right)):
+                beam((l+r)/2,7.4,s,r-l,.4,s+.16,0x657073)
+        else:
+            portal(left,right,s)
     if 1410<=s<2480:
         along(up,3.25,s,.16,6.5,s+.18,0x828987,-1.9)
         along(up,6.38,s,2.2,.14,s+.18,0x777e7d,-.95)
-    for x in active(s):
-        if x==yard: continue
-        if x==up and 1410<=s<2480:
-            along(x,6.32,s,.09,.6,s+.1,0x444645)
-        else:
-            suspension(x,s)
-        for j in range(8):
-            z=s+5*j
-            if x not in active(z): break
-            finish=min(z+5,ends.get(x,6000))
-            wire=lambda t:6.3-.32*math.sin(t*math.pi/8)
-            along(x,5.36,z,.025,.025,finish,0x353839)
-            along(x,wire(j),z,.026,.026,finish,0x343739,ey=wire(j+1))
-            along(x,(wire(j)+5.36)/2,z,.018,wire(j)-5.36,z+.022,0x484842)
+    for r in active(s):
+        if r==yard:continue
+        top=6.38 if r==up and 1410<=s<2480 else (7.4 if under_station else 7.2)
+        suspension(r,s,1 if index%2 else -1,top)
+        wire_span(r,s,min(b,limit(r)),index)
 
 # PLATEAU data58 batches 387, 373, 17, 440. Open-sided roof replacements.
 def island(index,left,right):
@@ -569,7 +602,7 @@ for side in (-1,1):
     for i in range(30):
         z=217.5-2*i
         beam(17+side*47,5.98-i*.2,z,4,.42,z-2,0xa3aeb4,ey=5.78-i*.2)
-for z,width,height in [(800,15,17),(1040,38,19),(1260,4,9),(2730,4,9),(3150,14,9),(4020,10,9)]:
+for z,width,height in [(800,15,17),(1040,38,19),(1260,4,19),(2730,4,9),(3150,14,9),(4020,10,9)]:
     beam(-4,height,z,120,1.35,z+width,0x737f88)
     if width>=10:
         for x in range(-62,54,6):
@@ -577,7 +610,7 @@ for z,width,height in [(800,15,17),(1040,38,19),(1260,4,9),(2730,4,9),(3150,14,9
     for t in (z,z+width-.3):
         beam(-4,height+1.1,t,120,1,.32+t,0xaab3b8)
         beam(-4,height-.35,t-.05,120,.9,t+.35,0x467495)
-    for x in (-58,-31,48 if z<1200 else 32):
+    for x in (-58,-31,52 if z<=1260 else 32):
         beam(x,height/2-.55,z+1,2,height,z+width-1,0x999b9a)
 # Flyover. Leave the through tracks clear below the blue steel spans.
 def level(t):
