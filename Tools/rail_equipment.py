@@ -14,6 +14,7 @@ class Signal:
     aspect: str = 'clear'
     name: str = ''
     lower_destination: str = ''
+    plate: str = ''
 
 
 def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
@@ -23,10 +24,29 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         for i in range(16):
             emit(casters,[point(x,y,s),pts[i-1],pts[i]],color,kind)
 
+    def housing(x,y,s,r):
+        # Closed rear face and rolled edge around the backboard.
+        disk(x,y,s-.13,r,0x353d40)
+        def edge(i,z):
+            a=i*math.pi/8
+            return point(x+r*math.cos(a),y+r*math.sin(a),s+z)
+        for i in range(16):
+            a,b=edge(i,-.27),edge(i+1,-.27)
+            c,d=edge(i+1,-.13),edge(i,-.13)
+            emit(casters,[a,b,c,a,c,d],0x363e40)
+
     def head(x,s,model,aspect,centre=4.38):
+        span={'relay':.23,'three':.41,'four':.615,'five':.82}[model]
+        for y in (centre-span,centre+span):
+            beam(x,y,s-.145,.12,.11,s+.11,0x555e62)
+            beam(x,y,s-.095,.25,.085,s+.095,0x919999)
+            for dx in (-.096,.096):
+                beam(x+dx,y,s-.108,.032,.033,s+.11,0x484e52)
+
         if model == 'relay':
             axis={'clear':(0,1),'caution':(.707,.707),'stop':(1,0)}[aspect]
-            disk(x,centre,s-.27,.44,0x15191b)
+            housing(x,centre,s,.44)
+            disk(x,centre,s-.272,.44,0x15191b)
             for dx,dy in [(0,0),(0,1),(.707,.707),(1,0)]:
                 on=(dx,dy)==axis or dx==dy==0
                 for sign in ((1,-1) if dx or dy else (1,)):
@@ -40,6 +60,7 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         half=.205*(count-1)
         beam(x,centre,s-.27,.66,2*half,s-.13,0x171c20)
         for dy in (-half,half):
+            housing(x,centre+dy,s,.33)
             disk(x,centre+dy,s-.272,.33,0x171c20)
         for k in range(count):
             y=centre+half-k*.41
@@ -61,6 +82,39 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
             for k in ('012345','12','01643','01623','5612','05623','056234','012','0123456','012356')[int(c)]:
                 dx,dy=segments[int(k)]
                 beam(cx+dx*h,y+dy*h,s,h*(.10 if dx else .56),h*(.5 if dx else .10),s+.006,color)
+
+    def plate(x,y,s,label):
+        if not label:
+            return
+        # Small enamel plaques. Horizontal runs keep the glyphs font-independent.
+        glyphs={
+            '中':(16,16,511,273,273,273,511,16,16),
+            '出':(16,146,146,254,16,273,273,273,511),
+            '場':(318,290,510,290,318,127,415,341,37),
+        }
+        beam(x,y,s-.21,.46,.54,s-.175,0x43494a)
+        beam(x,y,s-.225,.427,.506,s-.21,0xf2f0df,kind=9)
+        beam(x,y,s-.18,.11,.07,s-.05,0x787f80)
+        for dy in (-.226,.226):
+            disk(x,y+dy,s-.23,.012,0x596467)
+        digits=label.rstrip('出場中')
+        suffix=label[len(digits):]
+        if digits:
+            number(x,y+(.106 if suffix else 0),s-.237,digits,
+                   .17 if suffix else .26,0x13191b)
+        if suffix:
+            pitch=.02 if digits else .033
+            for row,bits in enumerate(glyphs[suffix]):
+                col=0
+                while col<9:
+                    start=col
+                    while col<9 and bits & (256>>col):
+                        col+=1
+                    if col>start:
+                        beam(x+((start+col)/2-4.5)*pitch,
+                             y-(.106 if digits else 0)+(4-row)*pitch,
+                             s-.237,(col-start)*pitch,pitch,s-.226,0x13191b)
+                    col+=1
 
     def site(signal):
         road=tracks[signal.line,signal.track]
@@ -96,11 +150,22 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         else:
             post(x,s,4.87)
             head(x,s,signal.head,signal.aspect)
+        deck=2.22 if signal.lower_destination else 3.12
+        plate(x,deck-.38,s,signal.plate)
+        steps=21 if signal.lower_destination else 14
+        top=.52+.285*steps
         for dx in (-.18,.18):
-            beam(x+dx,2.36,s+.24,.036,4.1,s+.28,0x656f72)
-        for j in range(14):
+            beam(x+dx,(top+.31)/2,s+.24,.036,top-.31,s+.28,0x656f72)
+        for y in (.79,deck,top-.24):
+            beam(x,y,s+.055,.09,.07,s+.26,0x727a7c)
+            beam(x,y,s+.215,.395,.055,s+.24,0x909798)
+        for j in range(steps):
             beam(x,.52+.285*j,s+.24,.38,.031,s+.28,0x808685)
-        beam(x,2.22 if signal.lower_destination else 3.12,s-.1,.65,.08,s+.54,0x60696c)
+        for dx in (-.29,.29):
+            beam(x+dx,deck,s-.1,.045,.09,s+.54,0x555f61)
+        for j in range(10):
+            z=s-.1+j*.064
+            beam(x,deck+.025,z,.65,.036,z+.045,0x858f92)
         # Equipment enclosure, door seam, handle and service pad.
         beam(x,-.12,s+1,.66,.46,s+2.32,0xa5a298)
         beam(x,.62,s+1.26,.54,1.12,s+2.06,0xb4b8b5)

@@ -104,6 +104,20 @@ route=np.frombuffer(pack,dtype='<f4',count=(offset-16)//8,offset=16).reshape(-1,
 def track_view(t,x,z):
     e,n,de,dn=route[t+50]
     return Vector((e+x*dn,n-x*de,z))
+height_profile=np.frombuffer(pack,dtype="<f4",offset=16+route.nbytes,count=route.size).reshape(-1,4)
+for name,t,x,z,target,tx,tz in [
+    ('Platform',5080,0,2.7,5094,-3,2.55),
+    ('Turnout',4836,2.7,2.9,4846,1,.12),
+    ('Service',305,-13,3.5,318,-16,0)]:
+    bpy.ops.object.camera_add(location=track_view(t,x,z+height_profile[t+50,0]))
+    preview=bpy.context.object
+    preview.name=name
+    preview.rotation_euler=(track_view(target,tx,tz+height_profile[target+50,0])-preview.location).to_track_quat('-Z','Y').to_euler()
+    preview.data.lens=38
+    scene.camera=preview
+    scene.render.filepath=str(folder/(name+'.png'))
+    bpy.ops.render.render(write_still=True)
+
 bpy.ops.object.camera_add(location=track_view(4484,0,2.7))
 signal=bpy.context.object
 signal.name='Totsuka first home'

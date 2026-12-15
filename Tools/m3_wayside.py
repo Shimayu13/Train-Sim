@@ -10,8 +10,10 @@ three,four,five,relay='three','four','five','relay'
 
 def entry(time,m,line,name,model,side=1,track='up',lower=''):
     minute,second=map(int,time.split(':'))
+    digits=''.join(c for c in name if c.isdigit())
+    mark='中' if model==relay else '出' if name.endswith('出') else '場' if '場内' in name else ''
     return Signal(line,track,m,side,model,3600+minute*60+second,
-                  name=name,lower_destination=lower)
+                  name=name,lower_destination=lower,plate=digits+mark)
 
 
 signals=(
@@ -52,3 +54,6 @@ signals=(
 def build(beam,point,emit,casters,lateral,elevation,poles):
     equipment(beam,point,emit,casters,lateral,elevation,poles,active,tracks,
               signals,range(1,6),(5350,-2.12,1.1))
+
+# Visual placeholders only, independent of signal logic.
+ats_sites=(12,306,988,1358,2870,3880,4470,4750,5130,5330)

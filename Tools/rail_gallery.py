@@ -54,7 +54,7 @@ for i,name in enumerate(('three','four','five','relay')):
     x=(i-1.5)*1.55
     build(beam,lambda a,b,c:(a,c,b),emit,None,lambda r,t:x-2.12,
           lambda r,t:0,[],lambda t:[0],{('demo','up'):0},
-          [Signal('demo','up',0,1,name,0)])
+          [Signal('demo','up',0,1,name,0,plate=('15','2出','1場','4中')[i])])
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.join()
     bpy.context.object.name=name
@@ -74,7 +74,7 @@ bpy.context.object.data.energy=3
 bpy.ops.object.camera_add(location=(2,-13,5.7))
 cam=bpy.context.object
 scene.camera=cam
-cam.rotation_euler=(Vector((0,0,4.15))-cam.location).to_track_quat('-Z','Y').to_euler()
+cam.rotation_euler=(Vector((0,0,3.95))-cam.location).to_track_quat('-Z','Y').to_euler()
 cam.data.type='ORTHO'
 cam.data.ortho_scale=6.65
 out=root/'Local/M3'

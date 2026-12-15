@@ -264,6 +264,8 @@ for road in (*freight,up,0,roads[2],roads[7]):
     for t in [z-20,z+20]:
         beam(lateral(road,t),-3.94,t,4,6.88,t+1,0x878784)
 
+import rail_detail as detail
+
 def along(x,y,s,w,h,end,col,dx=0,**kwargs):
     def z(t):
         return elevation(x,t)+(dx*sample(profile[:,2],t) if x==0 else 0)
@@ -320,7 +322,11 @@ for s in range(-40,5680,4):
             h=elevation(x,s)
             if s%24==0 and h>1.4 and not 1880<s<2050:
                 beam(lateral(x,s),(h-1.6)/2,s,1.7,h-.8,s+1.5,0x92928b)
-        along(x,-.295,s,3.48,.29,s+4,0x917564,kind=2)
+        tone=(0x847164,0x907b6a,0x827369,0x8b7565)[(s//24+int(x*7))%4]
+        along(x,-.295,s,3.48,.29,s+4,tone,kind=2)
+        if x==0:
+            for dx in (-.54,.54):
+                along(x,-.153,s,.37,.01,s+4,0x695245,dx,kind=2)
         for side in (-.567,.567):
             for t in (s,s+2):
                 along(x,-.085,t,.112,.122,t+2,0x80593b,side)
@@ -446,6 +452,8 @@ def island(index,left,right):
                 if index>=5:
                     beam(x,4.18,s-.1,2.8,.54,s+.06,0xf5f6ee)
                     beam(x,4.04,s-.12,2.8,.1,s-.1,0x29965a)
+    detail.platform(beam,section,start,end,(index*2+1,index*2+2) if index<5 else
+                    ((1,2) if index==5 else (3,4)),[(5118,5132),(5186,5268)])
     return section
 
 for i in range(5):
@@ -494,9 +502,7 @@ def switch(path,stock,start,end):
         beam(stock(a)+side-sign*.009*j,-.023,a,.012+.005*j,.054,b,
              0xb7b5ae,ex=stock(b)+side-sign*.009*(j+1))
     x=stock(blade)-sign*1.46
-    beam(x,.012,blade,.56,.31,blade+.78,0x535956)
-    beam(x,.18,blade,.59,.04,blade+.78,0xada99a)
-    beam(stock(blade)-sign*.64,-.092,blade+.3,1.7,.06,blade+.4,0x403f3d)
+    detail.machine(beam,x,blade,sign)
 switch(lambda t:lateral(roads[0],t),lambda t:0,84,164)
 switch(lambda t:lateral(roads[3],t),lambda t:lateral(roads[2],t),90,164)
 switch(branch,inner,322,354)
@@ -552,8 +558,11 @@ for i,j in [(5,4),(6,7)]:
     switch(road_path(roads[i]),road_path(roads[j]),184,ends[roads[i]])
 
 # Cable ducts and louvred relay boxes, outside the nearest rail.
-for z in range(80,4952,8):
-    beam(boundary(z)-2.1,-.11,z,.42,.22,z+8,0xbab5a7,ex=boundary(z+8)-2.1)
+from m3_wayside import signals,ats_sites
+detail.service_strip(beam,point,emit,ground,boundary,120,4952,
+                     [h.metre for h in signals]+list(poles))
+for t in ats_sites:
+    detail.transponder(along,0,t)
 for z in range(90,4940,160):
     x=lateral(active(z)[-1],z)+2.2
     beam(x,-.19,z,1,.52,z+1,0x83827a)
