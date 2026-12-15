@@ -48,3 +48,15 @@ for variant in ('233-1000','233-6000'):
 for variant in ('231','235-1000'):
     assert not np.array_equal(ref,cab(variant))
 print('OK shared E233 and dedicated E231/E235 fronts')
+
+# Shell dimensions exclude proud gaskets, gutters and gangways.
+for family in ('231','233-3000','233-6000','233-1000','235-1000'):
+    raw=np.frombuffer(vehicle(family+':coach'),'<u4').reshape(-1,4)
+    xyz=raw.view('<f4')[:,:3]
+    wall=xyz[(raw[:,3]==0x0dbfc4c6) & (abs(xyz[:,2])==9.75)]
+    assert np.allclose(np.ptp(wall,axis=0)[[0,2]],[2.95,19.5])
+    door=xyz[raw[:,3]==0x0da6afb3]
+    assert np.allclose(np.unique(door[:,2]),[-7.55,-6.25,-2.95,-1.65,1.65,2.95,6.25,7.55])
+    gutter=xyz[(xyz[:,1]>3.5) & (abs(xyz[:,2])==9.75),0]
+    assert bool(abs(gutter).max()>1.48)==(family!='235-1000')
+print('OK wide shells, door spacing and eaves')

@@ -53,10 +53,15 @@ public struct PracticeRun: Sendable {
 
     public let profile: TrainProfile
 
-    public init(profile: TrainProfile = .e233) {
+    public let line: PracticeLine
+    public let stop: Double
+
+    public init(profile: TrainProfile = .e233, line: PracticeLine = .tokaido, stop: Double = PracticeRun.target) {
+        self.line = line
+        self.stop = stop
         self.profile = profile
     }
-    public var remaining: Double { Self.target - position }
+    public var remaining: Double { stop - position }
     public var notch: RunSample.Notch {
         if step > 0 { return .power(UInt8(step)) }
         if step < 0 { return .brake(UInt8(-step)) }

@@ -1,4 +1,5 @@
 import Foundation
+import TrainSimCore
 
 public enum CabStyle: UInt8, Sendable { case e231, e233, e235 }
 
@@ -6,8 +7,10 @@ public struct WindowSample: Sendable {
     public let time, meters, lateral, aspect, epoch: Double
     public let speed: Double
     public let lighting: UInt8
+    public let line: PracticeLine
     public let style: CabStyle
-    public init(time: Double, meters: Double, lateral: Double, aspect: Double, epoch: Double, speed: Double = 0, style: CabStyle = .e233, lighting: UInt8 = 0) {
+    public init(time: Double, meters: Double, lateral: Double, aspect: Double, epoch: Double, speed: Double = 0, style: CabStyle = .e233, lighting: UInt8 = 0, line: PracticeLine = .tokaido) {
+        self.line = line
         self.lighting = lighting & 63
         self.style = style
         self.speed = speed
@@ -24,17 +27,20 @@ public struct WindowSample: Sendable {
         for number in [time, meters, lateral, aspect, epoch, speed] {
             withUnsafeBytes(of: number.bitPattern.littleEndian) { data.append(contentsOf: $0) }
         }
-        data.append(style.rawValue | (lighting << 2))
+        // Fourth style code is reserved for the Yokosuka E235 scenario.
+        data.append((line == .yokosuka ? 3 : style.rawValue) | (lighting << 2))
         return data
     }
 
     init?(packet: Data) {
-        guard packet.count == Self.packetSize, let style = CabStyle(rawValue:packet[49] & 3) else { return nil }
+        guard packet.count == Self.packetSize else { return nil }
+        let code = packet[49] & 3
+        let style = CabStyle(rawValue:code) ?? .e235
         func field(_ i: Int) -> Double {
             let raw = packet.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1+i*8, as: UInt64.self) }
             return Double(bitPattern: UInt64(littleEndian: raw))
         }
-        self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style, lighting:packet[49] >> 2)
+        self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style, lighting:packet[49] >> 2, line:code == 3 ? .yokosuka : .tokaido)
         guard (0...150).contains(speed), time.isFinite, epoch.isFinite, (0...6000).contains(meters),
               (-2...2).contains(lateral), (0.01...100).contains(aspect) else { return nil }
     }
@@ -45,7 +51,7 @@ struct WindowBuffer {
     mutating func append(_ sample: WindowSample) {
         if let last = samples.last {
             guard sample.time > last.time else { return }
-            if last.epoch != sample.epoch || last.aspect != sample.aspect || last.lateral != sample.lateral {
+            if last.line != sample.line || last.epoch != sample.epoch || last.aspect != sample.aspect || last.lateral != sample.lateral {
                 samples.removeAll()
             }
         }
@@ -61,12 +67,12 @@ struct WindowBuffer {
             let f = (cursor-a.time)/(b.time-a.time)
             return WindowSample(time:cursor, meters:a.meters + f*(b.meters-a.meters),
                                 lateral:b.lateral, aspect:b.aspect, epoch:b.epoch,
-                                speed:a.speed + f*(b.speed-a.speed), style:b.style, lighting:b.lighting)
+                                speed:a.speed + f*(b.speed-a.speed), style:b.style, lighting:b.lighting, line:b.line)
         }
         // Bound prediction to the display clock, never the physics clock.
         return WindowSample(time:cursor, meters:last.meters + last.speed * (cursor-last.time),
                             lateral:last.lateral, aspect:last.aspect, epoch:last.epoch,
-                            speed:last.speed, style:last.style, lighting:last.lighting)
+                            speed:last.speed, style:last.style, lighting:last.lighting, line:last.line)
     }
 }
 
@@ -79,14 +85,14 @@ struct ViewMotion {
         let dt = now - drawnAt
         drawnAt = now
         var position = frame.meters
-        if let prior = previous, prior.epoch == frame.epoch, dt > 0, dt < 0.25,
+        if let prior = previous, prior.line == frame.line, prior.epoch == frame.epoch, dt > 0, dt < 0.25,
            frame.speed > 0, prior.speed > 0 {
             let predicted = prior.meters + dt * (prior.speed + frame.speed) / 2
             let error = frame.meters - predicted
             position = max(prior.meters, predicted + error * (1 - exp(-dt / 0.085)))
         }
         previous = WindowSample(time:frame.time, meters:position, lateral:frame.lateral,
-                                aspect:frame.aspect, epoch:frame.epoch, speed:frame.speed, style:frame.style, lighting:frame.lighting)
+                                aspect:frame.aspect, epoch:frame.epoch, speed:frame.speed, style:frame.style, lighting:frame.lighting, line:frame.line)
         return position
     }
 }

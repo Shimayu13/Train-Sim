@@ -1,4 +1,5 @@
 import MetalKit
+import TrainSimCore
 
 /// Metre-sampled paths in the same east/up/north coordinates as OfunaPack.
 struct RouteTraffic {
@@ -15,7 +16,9 @@ struct RouteTraffic {
     private var meshes = [(MTLBuffer, Int)]()
     private var runs = [Run]()
 
-    init(gpu: MTLDevice) throws {
+    private var parallel = [PracticeLine:[Run]]()
+
+    init(gpu: MTLDevice, main: [SIMD4<Float>], heights: [SIMD4<Float>], branch: BranchPath) throws {
         guard let url = Bundle.module.url(forResource:"OfunaTraffic",withExtension:"bin")
             else { throw CocoaError(.fileNoSuchFile) }
         let data = try Data(contentsOf:url)
@@ -56,10 +59,26 @@ struct RouteTraffic {
             runs.append(r)
         }
         guard cursor==data.count else { throw bad }
+        // M3V1 paths 0 and 2 begin with a 10-car E233 and an 11-car E235.
+        // Use those meshes only on the unoccupied up road.
+        func parallelTrain(_ source:Int, _ count:Int, _ points:[SIMD4<Float>],
+                           _ profile:[SIMD4<Float>], _ speed:Double) throws -> [Run] {
+            let cars = runs.filter { $0.path == source }.prefix(count)
+            guard cars.count == count, cars.allSatisfy({ $0.speed < 0 && $0.start == cars.first?.start })
+                else { throw bad }
+            let index = paths.count
+            paths.append(zip(points,profile).map { SIMD3($0.0.x,$0.1.x,$0.0.y) })
+            return cars.enumerated().map { i, car in
+                Run(path:index, model:car.model, start:50, speed:speed,
+                    period:Double(points.count+500), offset:Double(-20*i))
+            }
+        }
+        parallel[.tokaido] = try parallelTrain(2,11,branch.points,branch.profiles,20)
+        parallel[.yokosuka] = try parallelTrain(0,10,main,heights,23)
     }
 
-    func visible(at time: Double, eye: SIMD2<Float>) -> [Instance] {
-        runs.compactMap { r -> Instance? in
+    func visible(at time: Double, eye: SIMD2<Float>, line: PracticeLine) -> [Instance] {
+        func instance(_ r: Run) -> Instance? {
             let path = paths[r.path]
             let d = r.start + time*r.speed + r.offset
             let s = Float(d - floor(d/r.period)*r.period)
@@ -81,6 +100,7 @@ struct RouteTraffic {
             let (mesh,count) = meshes[r.model]
             return Instance(mesh:mesh,count:count,transform:matrix)
         }
+        return runs.compactMap(instance) + (parallel[line] ?? []).compactMap(instance)
     }
 
     static func draw(_ instances: [Instance], _ encoder: MTLRenderCommandEncoder) {

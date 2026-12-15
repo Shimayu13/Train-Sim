@@ -2,6 +2,7 @@ import CoreImage.CIFilterBuiltins
 import TrainSimLink
 import Combine
 import SwiftUI
+import TrainSimCore
 import TrainSimDrive
 import TrainSimSound
 import TrainSimGraphics
@@ -58,9 +59,10 @@ private struct TrackSurface: NSViewRepresentable {
         if view.eye.lateralMeters != Float(lateral) {
             view.eye = CabEye(lateralMeters: Float(lateral))
         }
+        view.line = console.run.line
         view.meters = meters
         let run = console.run
-        let key = "\(run.profile)-\(run.tick/3)-\(run.step)-\(console.cars.count)"
+        let key = "\(run.line)-\(run.profile)-\(run.tick/3)-\(run.step)-\(console.cars.count)"
         let changed = context.coordinator.key != key
         do {
             try view.configureCab(console.style, lighting:lighting, step:run.step, scale:scale,
@@ -121,7 +123,7 @@ private struct Cab: View {
         displayMeters = 0
         link.synchronizeHandle(step: 0, held: false)
         if let result = run.result { previous = resultText(result) }
-        run = PracticeRun(profile: run.profile)
+        run = PracticeRun(profile: run.profile, line: run.line, stop: run.stop)
         pauseReason = nil
         lastTime = nil
         clock = FrameClock()
@@ -151,7 +153,7 @@ private struct Cab: View {
             return
         }
         let cars = formation.cars(run.profile).count
-        let route = PracticeView.routeProfiles
+        let route = run.line == .tokaido ? PracticeView.routeProfiles : (PracticeView.yokosuka?.profiles ?? [])
         guard !route.isEmpty else { return }
         for _ in 0..<ticks { run.advance(route: route, cars: cars) }
     }
@@ -163,7 +165,7 @@ private struct Cab: View {
             let style: CabStyle = switch run.profile { case .e231: .e231; case .e233: .e233; case .e235: .e235 }
             if let inset = reference.inset { pad.publishInset(inset) }
             pad.publish(WindowSample(time:now, meters:run.position, lateral:offsetCM / -100,
-                                     aspect:windowAspect, epoch:epoch, speed:active ? run.speed : 0, style:style, lighting:UInt8(lighting.code)))
+                                     aspect:windowAspect, epoch:epoch, speed:active ? run.speed : 0, style:style, lighting:UInt8(lighting.code), line:run.line))
             lastSent = now
         }
         displayMeters = pad.display(at:now)?.meters ?? run.position
@@ -246,11 +248,12 @@ private struct Cab: View {
             Text("Metal 初期化エラー  " + errorMessage)
         } else if let result = run.result {
             VStack(spacing: 12) {
-                Text("運転結果").foregroundStyle(accent)
+                Text(run.line.name + "　運転結果").foregroundStyle(accent)
                 Text(resultText(result)).font(.largeTitle.bold())
                 if let previous { Text("前回  " + previous) }
                 Text(String(format: "走行時間 %.1f 秒  ·  操作 %d 回",
                             SimulationClock.seconds(at: run.tick), run.inputs.count))
+                Text(String(format:"練習目標との差 %+.1f 秒", SimulationClock.seconds(at:run.tick) - Double(run.line.goalSeconds)))
                 Button("もう一度運転  R") { reset() }.buttonStyle(.borderedProminent)
             }.padding(28).background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 16))
         } else if let pauseReason {
@@ -266,7 +269,21 @@ private struct Cab: View {
             HStack {
                 Text("M3").bold().foregroundStyle(accent)
                 padControls
-                Text("大船 → 戸塚  5.35 km").bold().lineLimit(1)
+                Menu {
+                    ForEach(PracticeLine.allCases, id: \.self) { line in
+                        Button(line.name + "　大船 → 戸塚") {
+                            guard line != run.line, let branch = PracticeView.yokosuka else { return }
+                            run = PracticeRun(profile: line == .tokaido ? .e233 : .e235,
+                                              line: line, stop: line == .tokaido ? PracticeRun.target : branch.stop)
+                            formation = .main
+                            previous = nil
+                            reset()
+                        }
+                    }
+                } label: { Text(run.line.name + "　大船 → 戸塚").bold() }
+                .fixedSize()
+                .disabled(run.result == nil && !run.inputs.isEmpty)
+                .help("出発前または結果表示中に路線変更できます。Rで出発位置に戻ります")
                 Spacer()
                 Menu {
                     Toggle("走行音（試作）",isOn:$runningSound)
@@ -322,10 +339,10 @@ private struct Cab: View {
                 .fixedSize()
                 .disabled(run.result == nil && !run.inputs.isEmpty)
                 Menu {
-                    ForEach(TrainProfile.allCases, id: \.self) { profile in
+                    ForEach(run.line == .yokosuka ? [TrainProfile.e235] : TrainProfile.allCases, id: \.self) { profile in
                         Button(profile.rawValue) {
                             if profile != run.profile {
-                                run = PracticeRun(profile: profile)
+                                run = PracticeRun(profile: profile, line: run.line, stop: run.stop)
                                 previous = nil
                                 reset()
                             }
@@ -342,8 +359,11 @@ private struct Cab: View {
                 } else if link.phase == .driving {
                     Text("iPhone 操作中").foregroundStyle(accent)
                 } else {
-                    Text(String(format: "起動 %.2f  /  常用最大 %.1f km/h/s", run.profile.startingRate, run.profile.serviceRate))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(String(format:"練習目標 %d:%02d　上限 %d km/h", run.line.goalSeconds/60,
+                                run.line.goalSeconds%60, run.line.practiceLimitKPH))
+                        .font(.caption.monospacedDigit()).lineLimit(1)
+                        .foregroundStyle(run.speed*3.6 > Double(run.line.practiceLimitKPH) ? Color.orange : Color.secondary)
+                        .help("練習用の仮設定です。実際のダイヤや速度制限とは異なります。")
                 }
             }.padding(.horizontal, 20).padding(.vertical, 12)
             GeometryReader { geo in
@@ -609,7 +629,7 @@ private struct Console: View {
         p.box(586,26,246,168,[0x535153])
         p.label(run.profile == .e235 ? "INTEROS" : "TIMS",617,37,11,0xaee3a4)
         p.label(String(format:"%02d:%02d:%02d",run.tick/216000,run.tick/3600%60,run.tick/60%60),702,37,12)
-        p.label(String(format:"%.0f km/h",run.speed*3.6),791,37,11)
+        p.label(String(format:"%.0f km/h",run.speed*3.6),791,37,11,run.speed*3.6 > Double(run.line.practiceLimitKPH) ? 0xff9c42 : 0xffffff)
         p.box(587,48,244,20,[0x686f79])
         p.label("運転情報",616,58,11,0xb0ebe8)
         p.label("大船発",683,58,10)
@@ -618,14 +638,14 @@ private struct Console: View {
         p.label("戸塚",617,79,10)
         p.label("大船",808,79,10)
         p.box(606,94,202,2,[0x659761])
-        let x = 808-202*min(1,max(0,run.position/PracticeRun.target))
+        let x = 808-202*min(1,max(0,run.position/run.stop))
         p.shape([x-6,95,x,90,x+5,90,x+5,100,x,100],[0x9ce6ff])
         p.label(run.remaining < 0 ? "超過" : "残距離",622,114,11)
         p.label(String(format:"%.1f m",abs(run.remaining)),711,113,19)
-        p.label("左ホーム",800,114,10)
+        p.label(run.line == .tokaido ? "左ホーム" : "右ホーム",800,114,10)
         p.box(587,126,244,42,[0x62686d])
         p.label("ドア",602,136,9)
-        p.label("←",602,153,12)
+        p.label(run.line == .tokaido ? "←" : "→",602,153,12)
         let w = min(25,208.0/Double(cars.count))
         for (i,car) in cars.enumerated() {
             let left = 618+Double(i)*w

@@ -1,0 +1,77 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大船 → 戸塚 ｜ 前面展望の照合</title>
+<style>
+body{background:#101921;color:#eef4f7;font:15px system-ui;margin:3vw auto;width:94%;max-width:1700px}
+small,label,p{color:#abc0cc}small{letter-spacing:.12em}h1{font-size:24px;margin:.35em 0 1em}
+section,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0}
+select,input,button{background:#1f303e;color:inherit;border:1px solid #405561;border-radius:6px;padding:9px;font:inherit}
+button,select{cursor:pointer}button:hover{border-color:#5bd9ba}input[type=range]{flex:1;accent-color:#5bd9ba}
+main{display:flex;gap:14px}figure{flex:1;margin:0;min-width:0}img{width:100%;aspect-ratio:16/9;object-fit:contain;background:black}
+figcaption{padding:9px 0;color:#70dfc4}#note{flex:1}#metrics{font-variant-numeric:tabular-nums} @media(max-width:800px){main{display:block}}
+a{color:#70dfc4}</style>
+<small>M3.2　 /　 上り線　　形状確認</small><h1>大船 → 戸塚</h1>
+<nav><select id="line" aria-label="路線"></select><select id="view" aria-label="視点"></select>
+<select id="photo" aria-label="実写"></select><button id="jump">写真の推定位置へ</button></nav>
+<section>共通距離 <input type="number" id="meter" style="width:85px" step="any" aria-label="距離">m
+<button id="back">←</button><input type="range" id="slider" min="0" aria-label="地点"><button id="next">→</button></section>
+<main><figure><figcaption id="title"></figcaption><img id="model" alt="モデル"></figure>
+<figure id="ref"><figcaption id="caption"></figcaption><img id="real" alt="前面展望"></figure></main>
+<p id="metrics"></p>
+<section><input id="note" placeholder="地点ごとの確認メモ（ページを閉じる前に保存）"><button id="save">メモを保存（JSON）</button></section>
+<p>距離は東海道線モデルの先頭位置。横須賀線の走行距離とは異なります。入力値は最寄りの出力地点に移動します。<br>
+写真は選択したまま左右キーでモデルを調整できます。撮影位置・画角は未確定です。数値はモデル値で、運転席では視点直下を示します。</p>
+<nav>参考動画
+<select id="clip" aria-label="参考動画">
+<option value="3mCxrVpFYbI,2140,3170">横須賀線　35:40〜52:50</option>
+<option value="LSr7F67TzYI,1790,2240">東海道貨物線　29:50〜37:20</option>
+</select><input aria-label="動画の時刻" id="stamp" style="width:70px" value="35:40">
+<a target="_blank" rel="noopener noreferrer" id="watch">YouTubeで開く ↗</a></nav>
+<script>
+const [data,refs]=/*DATA*/;
+const el=id=>document.getElementById(id),line=el('line'),view=el('view'),photo=el('photo'),slider=el('slider'),meter=el('meter'),note=el('note');
+let list,current,notes={};
+function options(s,items){
+ const old=s.value;s.replaceChildren(...items.map(([v,t])=>new Option(t,v)));
+ if(items.some(([v])=>v===old))s.value=old;
+}
+options(line,[['T','東海道線'],['Y','横須賀線']].filter(([v])=>data.some(d=>d.line===v)));
+function route(){
+ options(view,[['cab','運転席'],['aerial','俯瞰'],['side','側面']].filter(([v])=>data.some(d=>d.line===line.value&&d.view===v)));
+ options(photo,refs[line.value].map(r=>[r.img,'実写 '+r.img.split('.')[0]]));
+ el('jump').disabled=photo.disabled=!photo.value;
+ update()
+}
+function update(){
+ list=data.filter(d=>d.line===line.value&&d.view===view.value).sort((a,b)=>a.m-b.m);
+ slider.max=list.length-1;go(current?.m??5030)
+}
+function go(m){
+ const d=current=list.reduce((a,b)=>Math.abs(a.m-m)<=Math.abs(b.m-m)?a:b);
+ slider.value=list.indexOf(d);meter.value=d.m;el('model').src=d.img;note.value=notes[d.img]?.text||'';
+ el('title').textContent=view.selectedOptions[0].text+'　'+d.m+' m　'+(+slider.value+1)+' / '+list.length;
+ const r=refs[line.value].find(r=>r.img===photo.value);
+ el('ref').hidden=!r;
+ if(r){el('real').src=r.img;el('caption').textContent='実写　'+r.img+'　推定 '+r.m+' m'}
+ el('metrics').textContent='相対高 '+d.z.toFixed(2)+' m　 勾配 '+d.grade.toFixed(2)+' ‰　 横断勾配 '+d.bank.toFixed(1)+' ‰　 曲率 '+d.curve.toFixed(6)+' /m'+(d.fov?'　 水平画角 '+d.fov.toFixed(1)+'°':'')
+}
+line.onchange=route;view.onchange=update;meter.onchange=()=>go(+meter.value);
+slider.oninput=()=>go(list[+slider.value].m);
+function move(n){slider.value=+slider.value+n;slider.oninput()}
+el('back').onclick=()=>move(-1);el('next').onclick=()=>move(1);
+document.onkeydown=e=>{if(!['INPUT','SELECT'].includes(e.target.tagName)&&['ArrowLeft','ArrowRight'].includes(e.key))move(e.key==='ArrowLeft'?-1:1)};
+photo.onchange=el('jump').onclick=()=>{if([...view.options].some(o=>o.value==='cab'))view.value='cab';update();go(refs[line.value].find(r=>r.img===photo.value).m)};
+const clip=el('clip'),stamp=el('stamp'),watch=el('watch');
+function sync(reset){
+ const [id,start,end]=clip.value.split(',');
+ if(reset)stamp.value=Math.floor(start/60)+':'+String(start%60).padStart(2,'0');
+ const [min,sec]=stamp.value.split(':').map(Number),t=min*60+sec;
+ const valid=/^\d+:[0-5]\d$/.test(stamp.value)&&t>=+start&&t<=+end;
+ if(valid)watch.href='https://www.youtube.com/watch?v='+id+'&t='+t+'s';
+ else watch.removeAttribute('href');
+ watch.textContent=valid?'YouTubeで開く ↗':'指定区間内の分:秒を入力';
+}
+clip.onchange=()=>sync(true);stamp.oninput=()=>sync(false);sync(true);
+note.oninput=()=>notes[current.img]={...current,photo:photo.value,video:watch.href,text:note.value};
+el('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(notes,null,2)]));a.download='M3-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+route();if(photo.value)photo.onchange();
+</script></html>

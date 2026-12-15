@@ -1,8 +1,10 @@
 import MetalKit
+import TrainSimCore
 import TrainSimViewModel3D
 
 // East, north and unit forward vector at one-metre intervals, starting at -50 m.
 private struct OfunaPack {
+    let branch: BranchPath
     let traffic: RouteTraffic
     let points: [SIMD4<Float>]
     let profiles: [SIMD4<Float>]
@@ -48,7 +50,11 @@ private struct OfunaPack {
         guard let buffer = data.withUnsafeBytes({gpu.makeBuffer(bytes:$0.baseAddress!+offset,length:data.count-offset)}) else {
             throw CocoaError(.fileReadUnknown)
         }
-        traffic = try RouteTraffic(gpu:gpu)
+        guard let file = Bundle.module.url(forResource:"YokosukaUp",withExtension:"bin") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        branch = try BranchPath(data:Data(contentsOf:file))
+        traffic = try RouteTraffic(gpu:gpu, main:points, heights:profiles, branch:branch)
         let loader = MTKTextureLoader(device:gpu)
         photos = try ["14204-data47", "14204-data48", "OfunaBalcony", "StationConcrete"].map { tile in
             guard let file = Bundle.module.url(forResource:tile,withExtension:"png")
@@ -58,7 +64,9 @@ private struct OfunaPack {
         mesh = buffer
     }
 
-    func pose(_ distance: Float) -> (SIMD4<Float>, SIMD4<Float>) {
+    func pose(_ distance: Float, line: PracticeLine) -> (SIMD4<Float>, SIMD4<Float>) {
+        let points = line == .yokosuka ? branch.points : self.points
+        let profiles = line == .yokosuka ? branch.profiles : self.profiles
         let t = max(0,min(Float(points.count-2),distance+50))
         let i = Int(t)
         let f = t-Float(i)
@@ -79,6 +87,16 @@ public final class PracticeView: MTKView {
     private var exteriorPipeline, glass: (any MTLRenderPipelineState)?
     // The Mac simulation uses the same immutable metre samples as the renderer.
     public private(set) static var routeProfiles: [SIMD4<Float>] = []
+    public private(set) static var yokosuka: BranchPath?
+    public var line: PracticeLine = .tokaido {
+        didSet {
+            if line != oldValue {
+                lastShadowZ = nil
+                shadowDirty = true
+                invalidateFrame()
+            }
+        }
+    }
     private var route: OfunaPack?
     private var lastShadowZ: Float?
     public var glassClock: (@MainActor (Double) -> Double)?
@@ -187,6 +205,7 @@ public final class PracticeView: MTKView {
         let pack = try OfunaPack(gpu:gpu)
         route = pack
         Self.routeProfiles = pack.profiles
+        Self.yokosuka = pack.branch
         guard depth != nil, queue != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         isPaused = true
         #if os(macOS)
@@ -226,7 +245,7 @@ public final class PracticeView: MTKView {
         if let position = positionAtDraw?(now) { meters = position }
         if measureFrames { recordFrame(now) }
         let z = eye.position(frontMeters:meters).z
-        var (pose, profile) = route.pose(z)
+        var (pose, profile) = route.pose(z,line:line)
         let right = SIMD2(pose.w,-pose.z)
         let forward = SIMD2(pose.z,pose.w)
         let horizontal = SIMD2(sun.x,sun.y)
@@ -241,7 +260,7 @@ public final class PracticeView: MTKView {
         if shadowDirty { shadowSun = skyLight }
         skyLight = shadowSun
         var crowd = SIMD2<Float>(Float(glassClock?(now) ?? now), crowdLimit)
-        let vehicles = route.traffic.visible(at:glassClock?(now) ?? now, eye:SIMD2(pose.x,pose.y))
+        let vehicles = route.traffic.visible(at:glassClock?(now) ?? now, eye:SIMD2(pose.x,pose.y), line:line)
         var identity = matrix_identity_float4x4
         if lastShadowZ != z || !vehicles.isEmpty || (4810...5359).contains(meters) {
             let outside = MTLRenderPassDescriptor()

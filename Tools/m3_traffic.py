@@ -38,9 +38,9 @@ def vehicle(model):
                 wheel(side*.94,.305,dz,.168,.009,0x929696)
     else:
         freight=model.startswith('freight')
-        half=9.84
+        half=9.75 if model.startswith(("231:","233-","235-")) else 9.84
         box(0,.895,0,2.7,.34,half*2,0x373b41)
-        box(0,.74,0,.31,.23,20.25,0x414345)
+        box(0,.74,0,.31,.23,20.0,0x414345)
         for end in (-1,1):
             box(0,.49,end*6.8,2.46,.51,2.99,0x36383b)
             for side in (-1,1):

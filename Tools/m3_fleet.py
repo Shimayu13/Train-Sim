@@ -37,8 +37,8 @@ def material(c):
         palette[c]=m
     return palette[c]
 shared=None
-for i,code in enumerate(['233-3000','233-1000','233-6000','231','235-1000','engine','257-2000','259','261']):
-    data=np.frombuffer(vehicle(code if code=='engine' else code+':front'),'<u4').reshape(-1,4)
+for i,code in enumerate(['233-3000','233-1000','233-6000','231','235-1000','engine','257-2000','259','261','235-1000:green']):
+    data=np.frombuffer(vehicle(code if code=='engine' or ':' in code else code+':front'),'<u4').reshape(-1,4)
     xyz=data.view('<f4')[:,[0,2,1]]
     colors=data[::3,3]
     if code.startswith('233') and shared:
@@ -61,6 +61,7 @@ for i,code in enumerate(['233-3000','233-1000','233-6000','231','235-1000','engi
     for j,slot in enumerate(obj.material_slots):
         slot.link='OBJECT'
         slot.material=material(int(colors[indices[j]]))
+    obj.hide_render=code.endswith(":green")
     obj.rotation_euler.z=-.47
     obj.location=((i%3-1)*14,0,(1-i//3)*9)
 bpy.ops.object.light_add(type='SUN')
@@ -100,3 +101,31 @@ for code in ('233-3000','231','235-1000','233-6000','233-1000'):
     scene.render.resolution_y=810
     scene.render.filepath=str(folder/('Cab-E'+code+'.png'))
     bpy.ops.render.render(write_still=True)
+
+# Same side and scale for comparing windows and eaves.
+for obj in scene.objects:
+    if obj.type=='MESH':obj.hide_render=True
+for i,code in enumerate(('231','233-3000','235-1000')):
+    train=bpy.data.objects['E'+code]
+    train.hide_render=False
+    train.location=(0,0,5.0*(1-i))
+    train.rotation_euler.z=-1.57079632679
+cam.data.type='ORTHO'
+cam.data.ortho_scale=21.4
+cam.location=(0,-38,5.0)
+cam.rotation_euler=(Vector((0,0,2.3))-cam.location).to_track_quat('-Z','Y').to_euler()
+scene.render.resolution_x=2140
+scene.render.resolution_y=1500
+scene.render.filepath=str(folder/'Sides.png')
+bpy.ops.render.render(write_still=True)
+
+for obj in scene.objects:
+    if obj.type=='MESH':obj.hide_render=not obj.name.endswith(':green')
+green=bpy.data.objects['E235-1000:green']
+green.location=(0,0,0)
+green.rotation_euler.z=-1.36
+cam.location=(0,-38,8.5)
+cam.rotation_euler=(Vector((0,0,2.3))-cam.location).to_track_quat('-Z','Y').to_euler()
+scene.render.resolution_y=655
+scene.render.filepath=str(folder/'GreenCar.png')
+bpy.ops.render.render(write_still=True)
