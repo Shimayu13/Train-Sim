@@ -1,0 +1,127 @@
+"""Static scenery. Local coordinates in metres, facing increasing chainage."""
+import math
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Signal:
+    line: str
+    track: str
+    metre: int
+    side: int
+    head: str
+    source_second: int
+    aspect: str = 'clear'
+    name: str = ''
+    lower_destination: str = ''
+
+
+def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
+          kilometre_posts=(),stop=None):
+    def disk(x,y,s,r,color,kind=0):
+        pts=[point(x+r*math.cos(i*math.pi/8),y+r*math.sin(i*math.pi/8),s) for i in range(16)]
+        for i in range(16):
+            emit(casters,[point(x,y,s),pts[i-1],pts[i]],color,kind)
+
+    def head(x,s,model,aspect,centre=4.38):
+        if model == 'relay':
+            axis={'clear':(0,1),'caution':(.707,.707),'stop':(1,0)}[aspect]
+            disk(x,centre,s-.27,.44,0x15191b)
+            for dx,dy in [(0,0),(0,1),(.707,.707),(1,0)]:
+                on=(dx,dy)==axis or dx==dy==0
+                for sign in ((1,-1) if dx or dy else (1,)):
+                    disk(x+sign*.29*dx,centre+sign*.29*dy,s-.29,.069,
+                         0xfffcea if on else 0x343637,8 if on else 0)
+            return
+        count={'three':3,'four':4,'five':5}[model]
+        # Lens indices from top. Variant and colours are visual presets.
+        lit,color={'clear':(count-1,0x27ffab),'stop':(count-2,0xff3524),
+                   'caution':(0,0xffbb28)}[aspect]
+        half=.205*(count-1)
+        beam(x,centre,s-.27,.66,2*half,s-.13,0x171c20)
+        for dy in (-half,half):
+            disk(x,centre+dy,s-.272,.33,0x171c20)
+        for k in range(count):
+            y=centre+half-k*.41
+            disk(x,y,s-.28,.177,0x555854)
+            disk(x,y,s-.29,.147,0x080e11)
+            disk(x,y,s-.30,.118,color if k==lit else 0x1b2326,8 if k==lit else 0)
+            for j in range(10):
+                def rim(i,d):
+                    a=math.pi*i/10
+                    return point(x+.177*math.cos(a),y+.177*math.sin(a),s-.285-d*(.08+.18*math.sin(a)))
+                emit(casters,[rim(j,0),rim(j+1,0),rim(j+1,1),rim(j,0),rim(j+1,1),rim(j,1)],0x242825)
+
+    def number(x,y,s,value,h,color):
+        # Raised strokes on an enamel sign, usable without fonts on the device.
+        text=str(value)
+        for i,c in enumerate(text):
+            cx=x+(i-(len(text)-1)/2)*h*.74
+            segments=[(0,.46),(.25,.23),(.25,-.23),(0,-.46),(-.25,-.23),(-.25,.23),(0,0)]
+            for k in ('012345','12','01643','01623','5612','05623','056234','012','0123456','012356')[int(c)]:
+                dx,dy=segments[int(k)]
+                beam(cx+dx*h,y+dy*h,s,h*(.10 if dx else .56),h*(.5 if dx else .10),s+.006,color)
+
+    def site(signal):
+        road=tracks[signal.line,signal.track]
+        if signal.side not in (-1,1):
+            raise ValueError(signal)
+        nominal=signal.metre
+        radius=.44 if signal.head=='relay' else .35
+        for s in sorted(range(nominal-16,nominal+17),key=lambda t:abs(t-nominal)):
+            if any(abs(t-s)<5 for t in poles) or road not in active(s):
+                continue
+            for offset in (2.12,2.02,2,2.25):
+                x=lateral(road,s)+signal.side*offset
+                if all(abs(lateral(r,t)-x)>=1.55+radius
+                       for t in range(s-1,s+4) for r in active(t) if elevation(r,t)<5):
+                    return s,x
+        raise ValueError(('wayside clearance',signal))
+
+    def post(x,s,height):
+        beam(x,.03,s-.22,.54,.76,s+.31,0x898981)
+        beam(x,.47,s-.13,.32,.14,s+.19,0x595b5b)
+        beam(x,height/2+.2,s-.065,.13,height-.4,s+.065,0x818687)
+
+    for signal in signals:
+        s,x=site(signal)
+        print('SIGNAL',signal.line,signal.track,signal.source_second,s,x,signal.head)
+        if signal.lower_destination:
+            # Straight above diverging, on a shared mast. Static straight route.
+            if (signal.lower_destination,'up') not in tracks or signal.lower_destination==signal.line:
+                raise ValueError(signal)
+            post(x,s,6.45)
+            head(x,s,signal.head,signal.aspect,5.95)
+            head(x,s,signal.head,'stop',3.48)
+        else:
+            post(x,s,4.87)
+            head(x,s,signal.head,signal.aspect)
+        for dx in (-.18,.18):
+            beam(x+dx,2.36,s+.24,.036,4.1,s+.28,0x656f72)
+        for j in range(14):
+            beam(x,.52+.285*j,s+.24,.38,.031,s+.28,0x808685)
+        beam(x,2.22 if signal.lower_destination else 3.12,s-.1,.65,.08,s+.54,0x60696c)
+        # Equipment enclosure, door seam, handle and service pad.
+        beam(x,-.12,s+1,.66,.46,s+2.32,0xa5a298)
+        beam(x,.62,s+1.26,.54,1.12,s+2.06,0xb4b8b5)
+        beam(x,1.22,s+1.2,.64,.09,s+2.12,0xd2d4cf)
+        beam(x,.63,s+1.23,.46,.95,s+1.26,0x919996)
+        beam(x+.15,.6,s+1.19,.028,.18,s+1.23,0x464e52)
+        for j in range(4):
+            beam(x,.91+.048*j,s+1.21,.32,.022,s+1.23,0x565f61)
+
+    # Simulation chainage, not the railway's official kilometre posts.
+    for km in kilometre_posts:
+        s=1000*km
+        x=-2.0
+        beam(x,.5,s,.085,1.58,s+.085,0x818482)
+        beam(x,1.18,s-.06,.41,.58,s,0xf0eadb)
+        number(x,1.18,s-.075,km,.36,0x202324)
+    if stop is not None:
+        s,x,base=stop
+        y=2.44
+        beam(x,(base+y)/2,s,.08,y-base,s+.08,0x717679)
+        for radius,z,col in [(.43,s-.08,0x181d21),(.38,s-.10,0xffab26),(.26,s-.12,0x171c21)]:
+            a,b,c,d=[point(x+dx*radius,y+dy*radius,z) for dx,dy in [(-1,0),(0,1),(1,0),(0,-1)]]
+            emit(casters,[a,b,c,a,c,d],col,9 if radius==.38 else 0)
+        disk(x,y,s-.14,.10,0xf7f5df,9)

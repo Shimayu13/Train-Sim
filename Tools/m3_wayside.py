@@ -1,0 +1,54 @@
+"""Video 0WU0jGJ3AAw, user annotations. Metres and post sides are estimates."""
+from m3_alignment import active, roads, freight, negishi
+from rail_equipment import Signal, build as equipment
+
+T,Y,F,N='tokaido','yokosuka','freight','negishi'
+tracks={(T,'up'):roads[1],(T,'1'):roads[0],(Y,'up'):roads[4],
+        (F,'up'):freight[0],(N,'up'):negishi[0]}
+three,four,five,relay='three','four','five','relay'
+
+
+def entry(time,m,line,name,model,side=1,track='up',lower=''):
+    minute,second=map(int,time.split(':'))
+    return Signal(line,track,m,side,model,3600+minute*60+second,
+                  name=name,lower_destination=lower)
+
+
+signals=(
+    # Departure head counts at Ofuna are placeholders.
+    entry('02:40',32,T,'大船2出',four),
+    entry('05:00',46,T,'大船1出',four,-1,'1'),
+    entry('05:00',58,Y,'大船5出',four,-1),
+    entry('06:13',255,F,'中継',relay,-1),
+    entry('06:18',340,T,'5閉',three),
+    entry('06:33',610,Y,'5閉',four),
+    entry('06:48',760,T,'4閉中継',relay),
+    entry('07:03',1030,F,'15閉',three,-1),
+    entry('07:03',1030,T,'4閉',four),
+    entry('07:03',1030,Y,'4閉',four),
+    entry('07:03',1030,N,'番号未確認',three),
+    entry('07:22',1400,F,'14閉',three,-1),
+    entry('07:22',1400,Y,'3閉',three,-1),
+    entry('07:22',1400,T,'3閉',three),
+    entry('08:06',2700,Y,'2閉中継',relay,-1),
+    entry('08:14',2910,F,'13閉',three,-1),
+    entry('08:14',2910,Y,'2閉',four,-1),
+    entry('08:14',2910,T,'2閉',four),
+    entry('08:52',3920,F,'12閉',three,-1),
+    entry('08:52',3920,Y,'1閉',four,-1),
+    entry('08:52',3920,T,'1閉',four),
+    entry('09:20',4510,Y,'戸塚1場内',five,-1,lower=T),
+    entry('09:20',4510,T,'戸塚1場内',five,lower=Y),
+    entry('09:27',4640,Y,'戸塚2場内中継',relay,-1),
+    entry('09:27',4640,T,'戸塚2場内中継',relay),
+    entry('09:38',4800,Y,'戸塚2場内',four,-1),
+    entry('09:38',4800,T,'戸塚2場内',five),
+    entry('09:48',5170,T,'戸塚3場内',five),
+    entry('10:20',5390,Y,'戸塚1出',four,-1),
+    entry('10:20',5390,T,'戸塚2出',four),
+)
+
+
+def build(beam,point,emit,casters,lateral,elevation,poles):
+    equipment(beam,point,emit,casters,lateral,elevation,poles,active,tracks,
+              signals,range(1,6),(5350,-2.12,1.1))

@@ -69,7 +69,11 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     float fog = smoothstep(8.0,360.0,in.distance*d.haze);
     float3 paint=in.color;
     float3 emission=0;
-    if(in.kind==6) {
+    if(in.kind==8) {
+        return float4(mix(paint*1.35,d.horizon,fog*.85),1);
+    } else if(in.kind==9) {
+        emission=paint*.36;
+    } else if(in.kind==6) {
         float3 leaf=floor(in.world*11.);
         float noise=fract(sin(dot(leaf,float3(4.65,12.11,5.37)))*5361.41);
         paint*=.69+noise*.64;

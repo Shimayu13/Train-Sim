@@ -639,6 +639,8 @@ for z in range(480,1320,4):
         beam((right-24)/2,8.82,z,right+25,.7,z+1,0x447a9d)
     if z%20==0 and a>1 and z<=1120:
         beam(x,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
+from m3_wayside import build as build_wayside
+build_wayside(beam,point,emit,casters,lateral,elevation,poles)
 for x,y,s,w,h,end in columns:
     for t in np.linspace(s,end,5):
         tracks=[(lateral(r,t),elevation(r,t)) for r in active(t)]
@@ -667,10 +669,6 @@ for z in range(80,5000,7):
             emit(casters,[ring[k-1],ring[k],point(a,center+r,b)],col,6)
             emit(casters,[ring[k-1],ring[k],point(a,center-r,b)],shade(col,.65),6)
 
-for z in [188,380,660,850,950,4350,4850,5050,5150,5250,5350]:
-    beam(-1.59,.94,z,.07,2.64,z+.08,0x454b52)
-    beam(-1.59,2.2,z-.04,.54,.54,z+.11,0xffb32e if z==5350 else 0xf3f0e6)
-    beam(-1.59,2.2,z-.06,.31,.31,z-.04,0x28323c)
 with out.open('wb') as f:
     f.write(struct.pack('<4sIII',b'M3A4',len(line),len(casters)//16,len(ground)//16))
     f.write(np.column_stack((line,tangent)).astype('<f4').tobytes())

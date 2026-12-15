@@ -14,7 +14,7 @@ bits=values[:,:,3]
 surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies']):
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -59,6 +59,9 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
         tex.layer_name='Paint'
     tex.location=(-500,300)
     tree.links.new(tex.outputs['Color'],shader.inputs['Base Color'])
+    if k==8:
+        tree.links.new(tex.outputs['Color'],shader.inputs['Emission Color'])
+        shader.inputs['Emission Strength'].default_value=3
 scene.world=bpy.data.worlds.new('Day')
 scene.world.color=(.52,.66,.86)
 bpy.ops.object.light_add(type='SUN')
@@ -101,6 +104,15 @@ route=np.frombuffer(pack,dtype='<f4',count=(offset-16)//8,offset=16).reshape(-1,
 def track_view(t,x,z):
     e,n,de,dn=route[t+50]
     return Vector((e+x*dn,n-x*de,z))
+bpy.ops.object.camera_add(location=track_view(4484,0,2.7))
+signal=bpy.context.object
+signal.name='Totsuka first home'
+signal.rotation_euler=(track_view(4510,-2,4.45)-signal.location).to_track_quat('-Z','Y').to_euler()
+signal.data.lens=45
+scene.camera=signal
+scene.render.filepath=str(folder/'Wayside.png')
+bpy.ops.render.render(write_still=True)
+
 bpy.ops.object.camera_add(location=track_view(1040,-43,47))
 freight=bpy.context.object
 freight.name='Freight pair and Negishi link'
