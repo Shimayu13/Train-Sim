@@ -82,6 +82,15 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float3 normal=cross(dfdx(in.world),dfdy(in.world));
         float span=abs(normal.x)>abs(normal.z) ? in.world.z : in.world.x;
         paint=balconyTile.sample(tiled,float2(span/27.,1.-(in.world.y+.42)/19.)).rgb;
+    } else if(in.kind==10) {
+        float2 p=in.world.xz*21.;
+        float fade=1.-smoothstep(.35,1.6,max(length(dfdx(p)),length(dfdy(p))));
+        float2 q=floor(p+0.32*sin(p.yx*2.37));
+        float3 r=fract(q.xyx*float3(.1031,.103,.0973));
+        r+=dot(r,r.yzx+33.33);
+        float grain=fract((r.x+r.y)*r.z);
+        float ridge=length(p-q-.5);
+        paint*=.82+fade*(.72*(grain-.5)+.35*(.43-ridge));
     } else if(in.kind>=4) {
         constexpr sampler photo(filter::linear,mip_filter::linear,address::clamp_to_edge);
         paint=(in.kind==4 ? east.sample(photo,in.atlasUV) : west.sample(photo,in.atlasUV)).rgb;

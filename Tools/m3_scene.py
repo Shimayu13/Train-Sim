@@ -14,7 +14,7 @@ bits=values[:,:,3]
 surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs']):
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -59,9 +59,26 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
         tex.layer_name='Paint'
     tex.location=(-500,300)
     tree.links.new(tex.outputs['Color'],shader.inputs['Base Color'])
-    if k==8:
+    if k==10:
+        coord=tree.nodes.new('ShaderNodeTexCoord')
+        stones=tree.nodes.new('ShaderNodeTexVoronoi')
+        stones.inputs['Scale'].default_value=21
+        tree.links.new(coord.outputs['Object'],stones.inputs['Vector'])
+        bump=tree.nodes.new('ShaderNodeBump')
+        bump.inputs['Strength'].default_value=.64
+        bump.inputs['Distance'].default_value=.022
+        bump.invert=True
+        tree.links.new(stones.outputs['Distance'],bump.inputs['Height'])
+        tree.links.new(bump.outputs['Normal'],shader.inputs['Normal'])
+        mix=tree.nodes.new('ShaderNodeMixRGB')
+        mix.blend_type='MULTIPLY'
+        mix.inputs[0].default_value=.65
+        tree.links.new(tex.outputs['Color'],mix.inputs[1])
+        tree.links.new(stones.outputs['Distance'],mix.inputs[2])
+        tree.links.new(mix.outputs[0],shader.inputs['Base Color'])
+    if k in (3,8,9):
         tree.links.new(tex.outputs['Color'],shader.inputs['Emission Color'])
-        shader.inputs['Emission Strength'].default_value=3
+        shader.inputs['Emission Strength'].default_value=0.38 if k==9 else 3
 scene.world=bpy.data.worlds.new('Day')
 scene.world.color=(.52,.66,.86)
 bpy.ops.object.light_add(type='SUN')
@@ -106,7 +123,12 @@ def track_view(t,x,z):
     return Vector((e+x*dn,n-x*de,z))
 height_profile=np.frombuffer(pack,dtype="<f4",offset=16+route.nbytes,count=route.size).reshape(-1,4)
 for name,t,x,z,target,tx,tz in [
-    ('Platform',5080,0,2.7,5094,-3,2.55),
+    ('Platform',5075,0,2.7,5083,-2,3.15),
+    ('Totsuka2',5083,0,3.64,5083,-3.37,3.7),
+    ('Totsuka1',5083,-10.03,3.64,5083,-6.66,3.7),
+    ('YokosukaApproach',5075,-10.03,2.7,5083,-8.03,3.15),
+    ('Concourse',5100,-3.8,2.65,5108,-4,3.2),
+    ('Access',5165,-3,2.7,5178,-4,3.2),
     ('Turnout',4836,2.7,2.9,4846,1,.12),
     ('Service',305,-13,3.5,318,-16,0)]:
     bpy.ops.object.camera_add(location=track_view(t,x,z+height_profile[t+50,0]))

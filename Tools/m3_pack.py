@@ -265,6 +265,7 @@ for road in (*freight,up,0,roads[2],roads[7]):
         beam(lateral(road,t),-3.94,t,4,6.88,t+1,0x878784)
 
 import rail_detail as detail
+import station_detail
 
 def along(x,y,s,w,h,end,col,dx=0,**kwargs):
     def z(t):
@@ -323,10 +324,10 @@ for s in range(-40,5680,4):
             if s%24==0 and h>1.4 and not 1880<s<2050:
                 beam(lateral(x,s),(h-1.6)/2,s,1.7,h-.8,s+1.5,0x92928b)
         tone=(0x847164,0x907b6a,0x827369,0x8b7565)[(s//24+int(x*7))%4]
-        along(x,-.295,s,3.48,.29,s+4,tone,kind=2)
+        along(x,-.295,s,3.48,.29,s+4,tone,kind=10)
         if x==0:
             for dx in (-.54,.54):
-                along(x,-.153,s,.37,.01,s+4,0x695245,dx,kind=2)
+                along(x,-.153,s,.37,.01,s+4,0x695245,dx,kind=10)
         for side in (-.567,.567):
             for t in (s,s+2):
                 along(x,-.085,t,.112,.122,t+2,0x80593b,side)
@@ -440,20 +441,43 @@ def island(index,left,right):
             stripe(side,.57,1.11,.36,.045,0xf6bf42)
         if (index<5 and s<end-12) or (index>=5 and start+4<=s<end-16):
             y=4.78 if index<5 else 5.04
-            slab(y,.18,0xc1c6c1,.2)
+            opening=index>=5 and (5172<=s<=5191 or 5204<=s<=5209 or 5246<=s<=5265)
+            if opening:
+                gap=1.41
+                for side in (-1,1):
+                    beam(x+side*(w/4+gap/2),y,s,w/2-gap+.1,.18,finish,0xc1c6c1,
+                         ex=x2+side*(w2/4+gap/2),ew=w2/2-gap+.1)
+            else:
+                slab(y,.18,0xc1c6c1,.2)
             for side in (-1,1):
                 stripe(side,0,y-.05,.14,.26,0x487a71)
-                stripe(side,1.35,y-.23,.15,.08,0xfffbe1,3)
+                if not opening:
+                    stripe(side,1.35,y-.19,.185,.115,0x747877)
+                    if (s-start)%4==0:
+                        stripe(side,1.35,y-.258,.13,.03,0xfffbe1,3)
+                    stripe(side,.65,y-.16,.069,.074,0x777e80)
+                    stripe(side,.77,y-.16,.047,.058,0x505759)
+            if opening or (index>=5 and 5092<=s<=5102):
+                continue
             if (s-start)%8==0:
                 beam(x,y-.21,s,w,.24,s+.17,0x677476)
                 for dx in ([-1.3,1.3] if index<5 else [0]):
                     beam(x+dx,(y+.9)/2,s,.36,y-1.25,s+.36,0xe7e6db)
                     beam(x+dx,3.34,s-.03,.39,.37,s+.39,0x35856e)
-                if index>=5:
-                    beam(x,4.18,s-.1,2.8,.54,s+.06,0xf5f6ee)
-                    beam(x,4.04,s-.12,2.8,.1,s-.1,0x29965a)
+                    if (s-start)%32==0:
+                        beam(x+dx,2.38,s-.11,.26,.42,s-.03,0xfac242)
+                        beam(x+dx,2.38,s-.16,.15,.15,s-.11,0xc02c21)
+                        beam(x+dx,2.67,s-.09,.22,.092,s-.03,0xdd4332,kind=9)
+                for side in (-1,1):
+                    beam(x+side*w*.31,y-.395,s,.065,.081,s+1.25,0x606669,ey=y-.14)
+    if index>=5:
+        station_detail.decorate(beam,point,quad,casters,section,'戸 塚','Totsuka',
+                                [5083,5155,5283,5323],5108 if index==5 else None,5093,up_island=index==5)
+    elif index<4:
+        station_detail.decorate(beam,point,quad,casters,section,'大 船','Ofuna',
+                                [-13],3 if index==0 else None,None)
     detail.platform(beam,section,start,end,(index*2+1,index*2+2) if index<5 else
-                    ((1,2) if index==5 else (3,4)),[(5118,5132),(5186,5268)])
+                    ((1,2) if index==5 else (3,4)),[(5091,5102),(5171,5268)])
     return section
 
 for i in range(5):
@@ -580,15 +604,12 @@ for x in (-29,63):
 # Totsuka paired islands, central bridge concourse and entrance stairs.
 station_sections=[island(5,up,0),island(6,roads[2],roads[7])]
 for section in station_sections:
-    for z in [5120,5256]:
-        for j in range(27):
-            t=z+j*.36
-            beam(section(t)[0],1.1+j*.105,t,3.5,.23+j*.21,t+.36,0xb8b7b4)
+    station_detail.access(beam,section)
 beam(4,10,5190,68,5.2,5248,0xb2aaa1)
 beam(4,12.8,5189,69,.46,5249,0xd0d2ce)
 for x in range(-28,37,3):
     beam(x,10.1,5189.85,2.68,2.15,5190,0x415768)
-for z in range(5192,5248,12):
+for z in (5192,5216,5228,5240):
     for x in [31]+[section(z)[0] for section in station_sections]:beam(x,3.6,z,1.1,7.8,z+1.2,0x92928d)
 
 # Curved steel ribs of the pedestrian crossing.
