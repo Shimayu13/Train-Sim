@@ -7,8 +7,8 @@ from mathutils import Vector
 folder=Path('Local/M3').resolve()
 root=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources')
 pack=(root/'Ofuna.m3pack').read_bytes()
-assert pack[:4]==b'M3A3'
-offset=16+16*int.from_bytes(pack[4:8],'little')
+assert pack[:4]==b'M3A4'
+offset=16+32*int.from_bytes(pack[4:8],'little')
 values=np.frombuffer(pack[:-118*4],'<u4',offset=offset).reshape(-1,3,4)
 bits=values[:,:,3]
 surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
@@ -97,7 +97,7 @@ scene.render.filepath=str(folder/'Totsuka.png')
 bpy.ops.render.render(write_still=True)
 
 # Track-relative view of the two through freight tracks below the flyover.
-route=np.frombuffer(pack,dtype='<f4',count=(offset-16)//4,offset=16).reshape(-1,4)
+route=np.frombuffer(pack,dtype='<f4',count=(offset-16)//8,offset=16).reshape(-1,4)
 def track_view(t,x,z):
     e,n,de,dn=route[t+50]
     return Vector((e+x*dn,n-x*de,z))
@@ -108,6 +108,15 @@ freight.rotation_euler=(track_view(983,-6,2)-freight.location).to_track_quat('-Z
 freight.data.lens=40
 scene.camera=freight
 scene.render.filepath=str(folder/'Freight.png')
+bpy.ops.render.render(write_still=True)
+
+bpy.ops.object.camera_add(location=track_view(1715,32,47))
+fly=bpy.context.object
+fly.name='Yokosuka up crossing'
+fly.rotation_euler=(track_view(1860,2,6)-fly.location).to_track_quat('-Z','Y').to_euler()
+fly.data.lens=38
+scene.camera=fly
+scene.render.filepath=str(folder/'Yokosuka.png')
 bpy.ops.render.render(write_still=True)
 
 # Station throat looking north along the four islands.

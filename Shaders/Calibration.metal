@@ -24,16 +24,20 @@ struct TrackVertex {
     float lateral;
     uint kind [[flat]];
 };
-float3 relativePoint(float3 p,float4 pose) {
+float3 relativePoint(float3 p,float4 pose,float4 profile) {
     float2 delta=p.xz-pose.xy;
-    return float3(dot(delta,float2(pose.w,-pose.z)),p.y,dot(delta,pose.zw));
+    float x=dot(delta,float2(pose.w,-pose.z)), z=dot(delta,pose.zw);
+    float y=p.y-profile.x;
+    float2 scale=rsqrt(1.f+profile.yz*profile.yz);
+    float vertical=(y-profile.y*z)*scale.x;
+    return float3((x+profile.z*vertical)*scale.y,(vertical-profile.z*x)*scale.y,(z+profile.y*y)*scale.x);
 }
 vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[buffer(0)]],
                                device const RoutePoint *points [[buffer(1)]],
-                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]]) {
+                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]]) {
     RoutePoint v=points[id];
     float3 world=float3(v.position);
-    float3 p=relativePoint(world,pose)-float3(camera.xy,0);
+    float3 p=relativePoint(world,pose,profile)-float3(camera.xy,0);
     float2 front=cabFocal(camera.x)*float2(p.x,camera.w*p.y)-float2(0,.12*p.z);
     uint bits=as_type<uint>(v.tint);
     uint surface=(bits>>31)!=0 ? 4u+((bits>>30)&1u) : uint(v.tint.w);
@@ -160,8 +164,8 @@ float3 exteriorSpace(float3 p,float3 sun) {
     return q;
 }
 vertex float4 exteriorVertex(uint id [[vertex_id]],device const RoutePoint *points [[buffer(1)]],
-                            constant float4 &sun [[buffer(2)]],constant float4 &pose [[buffer(3)]]) {
-    float3 p=relativePoint(float3(points[id].position),pose);
+                            constant float4 &sun [[buffer(2)]],constant float4 &pose [[buffer(3)]],constant float4 &profile [[buffer(5)]]) {
+    float3 p=relativePoint(float3(points[id].position),pose,profile);
     return float4(exteriorSpace(float3(p.x,p.z,p.y-1.05),sun.xyz),1);
 }
 float exteriorVisibility(float3 p,float3 sun,depth2d<float> map) {

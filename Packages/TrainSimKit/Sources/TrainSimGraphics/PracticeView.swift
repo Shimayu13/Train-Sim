@@ -4,6 +4,7 @@ import TrainSimViewModel3D
 // East, north and unit forward vector at one-metre intervals, starting at -50 m.
 private struct OfunaPack {
     let points: [SIMD4<Float>]
+    let profiles: [SIMD4<Float>]
     let photos: [any MTLTexture]
     let mesh: any MTLBuffer
     let count, casterCount: Int
@@ -19,14 +20,14 @@ private struct OfunaPack {
             throw CocoaError(.fileNoSuchFile)
         }
         let data = try Data(contentsOf:url,options:.mappedIfSafe)
-        guard data.count >= 16, data.prefix(4) == Data("M3A3".utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        guard data.count >= 16, data.prefix(4) == Data("M3A4".utf8) else { throw CocoaError(.fileReadCorruptFile) }
         func word(_ i:Int) -> Int {
             data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset:4*i,as:UInt32.self).littleEndian) }
         }
         let n = word(1)
         casterCount = word(2)
         count = casterCount + word(3)
-        let offset = 16 + 16*n
+        let offset = 16 + 32*n
         guard n >= 5500, data.count == offset+count*16+118*4, count%3==0, casterCount%3==0 else {
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -40,6 +41,9 @@ private struct OfunaPack {
         points = data.withUnsafeBytes { raw in
             (0..<n).map { raw.loadUnaligned(fromByteOffset:16+16*$0,as:SIMD4<Float>.self) }
         }
+        profiles = data.withUnsafeBytes { raw in
+            (0..<n).map { raw.loadUnaligned(fromByteOffset:16+16*(n+$0),as:SIMD4<Float>.self) }
+        }
         guard let buffer = data.withUnsafeBytes({gpu.makeBuffer(bytes:$0.baseAddress!+offset,length:data.count-offset)}) else {
             throw CocoaError(.fileReadUnknown)
         }
@@ -52,10 +56,11 @@ private struct OfunaPack {
         mesh = buffer
     }
 
-    func pose(_ distance: Float) -> SIMD4<Float> {
+    func pose(_ distance: Float) -> (SIMD4<Float>, SIMD4<Float>) {
         let t = max(0,min(Float(points.count-2),distance+50))
         let i = Int(t)
-        return points[i]+(points[i+1]-points[i])*(t-Float(i))
+        let f = t-Float(i)
+        return (points[i]+(points[i+1]-points[i])*f, profiles[i]+(profiles[i+1]-profiles[i])*f)
     }
 }
 
@@ -206,11 +211,16 @@ public final class PracticeView: MTKView {
         if let position = positionAtDraw?(now) { meters = position }
         if measureFrames { recordFrame(now) }
         let z = eye.position(frontMeters:meters).z
-        var pose = route.pose(z)
+        var (pose, profile) = route.pose(z)
         let right = SIMD2(pose.w,-pose.z)
         let forward = SIMD2(pose.z,pose.w)
         let horizontal = SIMD2(sun.x,sun.y)
         var skyLight = SIMD4(simd_dot(horizontal,right),simd_dot(horizontal,forward),sun.z,sun.w)
+        let pitch = atan(profile.y), roll = atan(profile.z)
+        let vertical = skyLight.z*cos(pitch)-skyLight.y*sin(pitch)
+        skyLight.y = skyLight.y*cos(pitch)+skyLight.z*sin(pitch)
+        skyLight.z = vertical*cos(roll)-skyLight.x*sin(roll)
+        skyLight.x = skyLight.x*cos(roll)+vertical*sin(roll)
         // Reuse the cab shadow until the sun direction has moved about half a degree.
         if simd_distance(skyLight,shadowSun) > 0.008 { shadowDirty = true }
         if shadowDirty { shadowSun = skyLight }
@@ -228,6 +238,7 @@ public final class PracticeView: MTKView {
                 light.setVertexBuffer(route.mesh,offset:0,index:1)
                 light.setVertexBytes(&skyLight,length:16,index:2)
                 light.setVertexBytes(&pose,length:16,index:3)
+                light.setVertexBytes(&profile,length:16,index:5)
                 let range = route.visible(z,shadows:true)
                 light.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
             }
@@ -291,6 +302,7 @@ public final class PracticeView: MTKView {
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(route.mesh,offset:0,index:1)
         encoder.setVertexBytes(&pose,length:16,index:4)
+        encoder.setVertexBytes(&profile,length:16,index:5)
         for shadows in [true,false] {
             let range = route.visible(z,shadows:shadows)
             encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
