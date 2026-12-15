@@ -13,6 +13,12 @@ struct TrainSimMacApp: App {
         Window("Train-Sim  •  大船 → 戸塚", id: "practice") {
             Cab().frame(minWidth: 780, minHeight: 530)
         }.defaultSize(width: 1160, height: 740)
+        .commands {
+            CommandGroup(after: .help) {
+                Link("線路・ホーム地図データ © OpenStreetMap contributors",
+                     destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+            }
+        }
     }
 }
 

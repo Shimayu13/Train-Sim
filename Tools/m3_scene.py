@@ -101,19 +101,19 @@ route=np.frombuffer(pack,dtype='<f4',count=(offset-16)//8,offset=16).reshape(-1,
 def track_view(t,x,z):
     e,n,de,dn=route[t+50]
     return Vector((e+x*dn,n-x*de,z))
-bpy.ops.object.camera_add(location=track_view(818,-43,41))
+bpy.ops.object.camera_add(location=track_view(1040,-43,47))
 freight=bpy.context.object
 freight.name='Freight pair and Negishi link'
-freight.rotation_euler=(track_view(983,-6,2)-freight.location).to_track_quat('-Z','Y').to_euler()
+freight.rotation_euler=(track_view(1200,-1,3)-freight.location).to_track_quat('-Z','Y').to_euler()
 freight.data.lens=40
 scene.camera=freight
 scene.render.filepath=str(folder/'Freight.png')
 bpy.ops.render.render(write_still=True)
 
-bpy.ops.object.camera_add(location=track_view(1715,32,47))
+bpy.ops.object.camera_add(location=track_view(1810,32,47))
 fly=bpy.context.object
 fly.name='Yokosuka up crossing'
-fly.rotation_euler=(track_view(1860,2,6)-fly.location).to_track_quat('-Z','Y').to_euler()
+fly.rotation_euler=(track_view(1970,2,6)-fly.location).to_track_quat('-Z','Y').to_euler()
 fly.data.lens=38
 scene.camera=fly
 scene.render.filepath=str(folder/'Yokosuka.png')

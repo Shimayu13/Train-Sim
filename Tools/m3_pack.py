@@ -113,7 +113,9 @@ corridor=np.column_stack([np.interp(stations,length,a) for a in path.T])
 corridor+=np.maximum(stations-length[-1],0)[:,None]*direction[-1]
 assert np.allclose(np.linalg.norm(np.diff(corridor[250:5801],axis=0),axis=1),1,atol=.002)
 
-from m3_alignment import alignment, active, ends, freight, negishi, roads, sample, up, yard, totsuka_crossings
+from m3_alignment import alignment, active, ends, freight, negishi, roads, sample, up, yard, totsuka_crossings, platform_gap
+from m3_osm import correct,smooth
+osm=correct(corridor)
 offsets,lift,profile=alignment(corridor[250:])
 def lateral(x,s):
     return sample(offsets[x],s)
@@ -218,16 +220,16 @@ def point(x,y,d):
 def quad(dst,a,b,c,d,col,kind=0):
     emit(dst,(a,b,c,a,c,d),col,kind)
 columns=[]
-def beam(x,y,s,w,h,end,col,ex=None,ey=None,kind=0):
+def beam(x,y,s,w,h,end,col,ex=None,ey=None,kind=0,ew=None):
     if h>2 and w<3 and 0<end-s<=6: columns.append((x,y,s,w,h,end))
     dst=casters if y>1.9 else ground
-    def rect(cx,cy,z):
+    def rect(cx,cy,z,w):
         return [point(cx+dx*w/2,cy+dy*h/2,z) for dx,dy in [(-1,-1),(1,-1),(1,1),(-1,1)]]
-    a=rect(x,y,s);b=rect(x if ex is None else ex,y if ey is None else ey,end)
+    a=rect(x,y,s,w);b=rect(x if ex is None else ex,y if ey is None else ey,end,w if ew is None else ew)
     for i,k in enumerate([.55,.83,1,.70]):
         j=(i+1)%4
         quad(dst,a[i],a[j],b[j],b[i],shade(col,k),kind)
-    if end-s<2:
+    if end-s<2 or ew is not None:
         quad(dst,*a,shade(col,.86),kind)
         quad(dst,*b,shade(col,.86),kind)
 # Oblique Kashio crossing beneath the south end of the two islands (photo 10).
@@ -265,24 +267,31 @@ def along(x,y,s,w,h,end,col,dx=0,**kwargs):
     ey=kwargs.pop('ey',y)
     beam(lateral(x,s)+dx,y+z(s),s,w,h,end,col,ex=lateral(x,end)+dx,ey=ey+z(end),**kwargs)
 
+def boundary(t):
+    return outer(t)-6.2*(1-ease(t,-8,116))
+
 def outer(t):
     return lateral(freight[0],t)
 
 def inner(t):
     return lateral(freight[1],t)
 
-def branch(t):
+# Independent grade-separated freight connector. Do not treat XY crossings as points.
+link_offset=smooth(osm['link']-osm['main'],145)
+def connector(t):
     centre=(outer(t)+inner(t))*.5
-    return inner(t)+(centre-inner(t))*ease(t,100,228)+64*max(0,(t-880)/360)**2
+    return centre+(sample(link_offset,t)-centre)*ease(t,445,565)
+
+def branch(t):
+    return inner(t)+(connector(t)-inner(t))*ease(t,322,378)
 
 def feeder(t):
-    return outer(t)+(branch(t)-outer(t))*ease(t,214,358)
-
+    return outer(t)+(connector(t)-outer(t))*ease(t,322,378)
 
 for s in range(-40,5680,4):
     # Continuous weathered ballast across the formation below individual beds.
     def shoulder(t):
-        return outer(t)-2.5,lateral(active(s)[-1],t)+2.5
+        return boundary(t)-2.5,lateral(active(s)[-1],t)+2.5
     l,r=shoulder(s)
     l2,r2=shoulder(s+4)
     quad(ground,point(l,-.32,s),point(r,-.32,s),point(r2,-.32,s+4),
@@ -294,25 +303,27 @@ for s in range(-40,5680,4):
         toe[1]-=.65
         toe2[1]-=.65
         quad(ground,point(edge,-.32,s),point(edge2,-.32,s+4),toe2,toe,0x667247,2)
-    if 1760<=s<=1960 and s%32==0:
+    if 1880<=s<=2050 and s%32==0:
         # Straddle the two Tokaido roads and clear the lower overhead portals.
-        for cx in (-4,9):
+        left,right=outer(s)-4.5,lateral(roads[7],s)+4.5
+        for cx in (left,right):
             beam(cx,3.95,s,1.1,8.7,s+1.25,0x99998f)
-        beam(2.5,8.49,s,15,.58,s+1.25,0x77828b)
+        beam((left+right)/2,8.49,s,right-left+1.1,.58,s+1.25,0x77828b)
     for x in active(s):
-        if x==up and 1272<=s<2460:
+        if x==up and 1412<=s<2480:
             along(x,-.77,s,4.15,.92,s+4,0x818789)
             for side in (-1,1):
                 along(x,.09,s,.16,1.48,s+4,0x657e8b,2*side)
             h=elevation(x,s)
-            if s%24==0 and h>1.4 and not 1760<s<1960:
+            if s%24==0 and h>1.4 and not 1880<s<2050:
                 beam(lateral(x,s),(h-1.6)/2,s,1.7,h-.8,s+1.5,0x92928b)
         along(x,-.295,s,3.48,.29,s+4,0x917564,kind=2)
         for side in (-.567,.567):
-            along(x,-.085,s,.112,.122,s+4,0x80593b,side)
-            along(x,-.013,s,.067,.035,s+4,0xe2e2db,side)
+            for t in (s,s+2):
+                along(x,-.085,t,.112,.122,t+2,0x80593b,side)
+                along(x,-.013,t,.067,.035,t+2,0xe2e2db,side)
     for y,w,h,color in [(.26,.13,1.41,0x9b9e9b),(1,.18,.08,0xdddcd7)]:
-        beam(outer(s)-3.1,y,s,w,h,s+4,color,ex=outer(s+4)-3.1)
+        beam(boundary(s)-3.1,y,s,w,h,s+4,color,ex=boundary(s+4)-3.1)
         along(active(s)[-1],y,s,w,h,s+4,color,3.1)
 for s in np.arange(-38,5678,.625):
     for road in active(s):
@@ -335,12 +346,12 @@ def suspension(x,s):
     for j in range(4):along(x,6.96+.055*j,s-.02,.17,.03,s+.13,0xe1ddd1)
 
 for s in range(-30,5650,40):
-    left,right=outer(s)-2.7,lateral(active(s)[-1],s)+2.7
+    left,right=boundary(s)-2.7,lateral(active(s)[-1],s)+2.7
     for x in [left,right]:
         beam(x,3.65,s,.24,8.2,s+.24,0x777e7d)
         beam(x,.05,s-.09,.44,1,s+.34,0xb0afaa)
     # Split overhead portals beside the upper deck on the approaches.
-    if 490<=s<=850 or (1270<=s<2460 and elevation(up,s)<9.4):
+    if 490<=s<=850 or (1410<=s<2480 and elevation(up,s)<9.4):
         cx=branch(s) if s<900 else lateral(up,s)
         for x in (cx-2.35,cx+2.35):
             beam(x,3.65,s,.16,8.2,s+.16,0x777e7d)
@@ -348,12 +359,12 @@ for s in range(-30,5650,40):
             beam((l+r)/2,7.4,s,r-l,.4,s+.16,0x657073)
     else:
         portal(left,right,s)
-    if 1270<=s<2460:
+    if 1410<=s<2480:
         along(up,3.25,s,.16,6.5,s+.18,0x828987,-1.9)
         along(up,6.38,s,2.2,.14,s+.18,0x777e7d,-.95)
     for x in active(s):
         if x==yard: continue
-        if x==up and 1270<=s<2460:
+        if x==up and 1410<=s<2480:
             along(x,6.32,s,.09,.6,s+.1,0x444645)
         else:
             suspension(x,s)
@@ -367,21 +378,45 @@ for s in range(-30,5650,40):
             along(x,(wire(j)+5.36)/2,z,.018,wire(j)-5.36,z+.022,0x484842)
 
 # PLATEAU data58 batches 387, 373, 17, 440. Open-sided roof replacements.
-for i,end in enumerate([8,4,60,12,-12]):
-    x=sum((roads+negishi)[2*i:2*i+2])/2
-    for s in range(-40,end,4):
-        beam(x,.34,s,7.9,1.5,s+4,0xaca9a3)
+def island(index,left,right):
+    start,end,widths=osm['islands'][index]
+    start=max(start,-40)
+    def section(t):
+        a,b=lateral(left,t)+platform_gap,lateral(right,t)-platform_gap
+        # Keep clearance constant; absorb small survey corrections in the slab.
+        assert b-a>4 and abs(b-a-sample(widths,t))<.75,(index,t,b-a,sample(widths,t))
+        return (a+b)/2,b-a
+    for s in range(start,end,2):
+        finish=min(s+2,end)
+        x,w=section(s)
+        x2,w2=section(finish)
+        def slab(y,h,color,margin=0):
+            beam(x,y,s,w+margin,h,finish,color,ex=x2,ew=w2+margin)
+        def stripe(side,inset,y,sw,h,col,kind=0):
+            beam(x+side*(w/2-inset),y,s,sw,h,finish,col,
+                 ex=x2+side*(w2/2-inset),kind=kind)
+        slab(.33,1.52,0xaca9a3 if index<5 else 0x96918a)
         for side in (-1,1):
-            beam(x+side*3.49,1.10,s,.34,.04,s+4,0xffbc28)
-            beam(x+side*3.86,1.1,s,.09,.035,s+4,0xf1f1ee)
-        if s<end-12:
-            beam(x,4.78,s,8.1,.16,s+4,0xc1c6c1)
-            beam(x,4.52,s,8,.23,s+.17,0x677476)
+            stripe(side,.12,1.11,.22,.04,0xe6e2db)
+            stripe(side,.57,1.11,.36,.045,0xf6bf42)
+        if (index<5 and s<end-12) or (index>=5 and start+4<=s<end-16):
+            y=4.78 if index<5 else 5.04
+            slab(y,.18,0xc1c6c1,.2)
             for side in (-1,1):
-                beam(x+side*4,4.76,s,.105,.23,s+4,0x528776)
-                if s%8==0:
-                    beam(x+side*1.3,2.83,s,.28,3.5,s+.28,0xe3ded4)
-                    beam(x+side*2.6,4.64,s+.5,.1,.08,s+3.7,0xffffeb,kind=3)
+                stripe(side,0,y-.05,.14,.26,0x487a71)
+                stripe(side,1.35,y-.23,.15,.08,0xfffbe1,3)
+            if (s-start)%8==0:
+                beam(x,y-.21,s,w,.24,s+.17,0x677476)
+                for dx in ([-1.3,1.3] if index<5 else [0]):
+                    beam(x+dx,(y+.9)/2,s,.36,y-1.25,s+.36,0xe7e6db)
+                    beam(x+dx,3.34,s-.03,.39,.37,s+.39,0x35856e)
+                if index>=5:
+                    beam(x,4.18,s-.1,2.8,.54,s+.06,0xf5f6ee)
+                    beam(x,4.04,s-.12,2.8,.1,s-.1,0x29965a)
+    return section
+
+for i in range(5):
+    island(i,*(roads+negishi)[2*i:2*i+2])
 # Estimated switchwork, fixed route. Extra timbers only in the gap between roads.
 def link(path,start,end,parent,wired=True):
     for z in range(start,end,2):
@@ -399,12 +434,14 @@ def link(path,start,end,parent,wired=True):
                      point(x+1.12,-.14,t+.22),point(x-1.12,-.14,t+.22),0xa9a59b)
         if wired: beam(a,5.36,z,.025,.025,z+2,0x373736,ex=b)
 
-assert branch(100)==inner(100) and feeder(214)==outer(214)
-assert abs(feeder(358)-branch(358))<1e-6
-for t in range(480,901):
-    assert min(inner(t)-branch(t),branch(t)-outer(t))>4.7
-link(branch,100,480,inner)
-link(feeder,214,358,lambda t:outer(t) if t<286 else branch(t))
+assert branch(322)==inner(322) and feeder(322)==outer(322)
+assert abs(feeder(378)-branch(378))<1e-6
+for t in range(480,1101):
+    assert min(inner(t)-branch(t),branch(t)-outer(t))>4.7,t
+link(branch,322,480,inner)
+link(feeder,322,378,lambda t:outer(t) if t<350 else branch(t))
+def west_siding(t): return outer(t)-6.2*(1-ease(t,-8,116))
+link(west_siding,-8,116,outer,wired=False)
 def switch(path,stock,start,end):
     gap=lambda t:path(t)-stock(t)
     frog=min(range(start,end+1),key=lambda t:abs(abs(gap(t))-1.134))
@@ -427,19 +464,26 @@ def switch(path,stock,start,end):
     beam(x,.012,blade,.56,.31,blade+.78,0x535956)
     beam(x,.18,blade,.59,.04,blade+.78,0xada99a)
     beam(stock(blade)-sign*.64,-.092,blade+.3,1.7,.06,blade+.4,0x403f3d)
-switch(lambda t:lateral(roads[0],t),lambda t:0,16,236)
-switch(lambda t:lateral(roads[3],t),lambda t:4.4,84,452)
-switch(branch,inner,100,228)
-switch(feeder,outer,214,286)
-switch(feeder,branch,286,358)
-# Crossover just north of platforms 9/10.
-def passenger(t):
-    return lateral(negishi[0],t)+(lateral(negishi[1],t)-lateral(negishi[0],t))*ease(t,16,196)
-link(passenger,16,196,lambda t:lateral(negishi[0 if t<106 else 1],t))
-for i,start,end in [(0,16,106),(1,106,196)]:
-    switch(passenger,lambda t:lateral(negishi[i],t),start,end)
-# Totsuka approach, fixed diagonal connection between the up lines.
-# Estimated scissors on both passenger pairs. Shared bearers and check rails at the diamond.
+switch(lambda t:lateral(roads[0],t),lambda t:0,84,164)
+switch(lambda t:lateral(roads[3],t),lambda t:lateral(roads[2],t),90,164)
+switch(branch,inner,322,354)
+switch(feeder,outer,322,350)
+switch(feeder,branch,350,378)
+switch(west_siding,outer,30,116)
+
+def diagonal(a,b,start,end):
+    mid=(start+end)//2
+    def path(t): return a(t)+(b(t)-a(t))*ease(t,start,end)
+    link(path,start,end,lambda t:a(t) if t<mid else b(t))
+    switch(path,a,start,mid)
+    switch(path,b,mid,end)
+
+def road_path(r): return lambda t:lateral(r,t)
+nine,ten=map(road_path,negishi)
+diagonal(nine,ten,26,94)
+diagonal(ten,nine,142,194)
+diagonal(road_path(roads[2]),road_path(roads[1]),4976,5024)
+
 def scissors(left,right,start,end):
     mid=(start+end)//2
     def path(t):
@@ -456,26 +500,27 @@ def scissors(left,right,start,end):
                 beam(route(z)+side,-.052,z,.058,.10,z+1,0x786754,ex=route(z+1)+side)
     for z in np.arange(mid-13,mid+13,.65):
         beam((left(z)+right(z))/2,-.19,z,right(z)-left(z)+2.4,.095,z+.24,0x837970)
+scissors(road_path(roads[5]),road_path(roads[6]),140,184)
 for left,right,start,end in totsuka_crossings:
     scissors(lambda t:lateral(left,t),lambda t:lateral(right,t),start,end)
 
 # East-side maintenance siding. Its sole lead turns back towards the down road.
 def siding(t): return lateral(yard,t)
-def down(t): return lateral(roads[6],t)
-def lead(t): return siding(t)+(down(t)-siding(t))*ease(t,4768,4822)
-link(lead,4768,4822,lambda t:siding(t) if t<4795 else down(t),wired=False)
-switch(lead,siding,4768,4795)
-switch(lead,down,4795,4822)
-for t in (4576,4883):
+def down(t): return lateral(roads[7],t)
+def lead(t): return siding(t)+(down(t)-siding(t))*ease(t,4772,4826)
+link(lead,4772,4826,lambda t:siding(t) if t<4799 else down(t),wired=False)
+switch(lead,siding,4772,4799)
+switch(lead,down,4799,4826)
+for t in (4580,4887):
     for dx in (-.57,.57):
         beam(siding(t)+dx,.37,t,.14,.95,t+.55,0x655c4e)
     beam(siding(t),.79,t,1.85,.23,t+.21,0xdbbb59)
-for i,a in [(5,80),(7,320)]:
-    switch(lambda t:lateral(roads[i],t),lambda t:lateral(roads[i-1],t),a,ends[roads[i]])
+for i,j in [(5,4),(6,7)]:
+    switch(road_path(roads[i]),road_path(roads[j]),184,ends[roads[i]])
 
 # Cable ducts and louvred relay boxes, outside the nearest rail.
 for z in range(80,4952,8):
-    beam(outer(z)-2.1,-.11,z,.42,.22,z+8,0xbab5a7,ex=outer(z+8)-2.1)
+    beam(boundary(z)-2.1,-.11,z,.42,.22,z+8,0xbab5a7,ex=boundary(z+8)-2.1)
 for z in range(90,4940,160):
     x=lateral(active(z)[-1],z)+2.2
     beam(x,-.19,z,1,.52,z+1,0x83827a)
@@ -491,32 +536,18 @@ for z in (232,238.9):
 for x in (-29,63):
     beam(x,4,233,1.18,9,238,0xaaa9a1)
 # Totsuka paired islands, central bridge concourse and entrance stairs.
-for x in (-6,10.4):
-    for z in range(5032,5368,4):
-        beam(x,.33,z,8.7,1.52,z+4,0x96918a)
-        for sign in (-1,1):
-            beam(x+sign*4.23,1.11,z,.22,.04,z+4,0xe6e2db)
-            beam(x+sign*3.77,1.11,z,.36,.045,z+4,0xf6bf42)
-        if 5036<=z<5344:
-            beam(x,5.04,z,9,.18,z+4,0xaeb6b7)
-            beam(x,4.83,z,8.9,.24,z+.17,0x677173)
-            for sign in (-1,1):
-                beam(x+sign*4.4,4.96,z,.17,.3,z+4,0x487a71)
-                beam(x+sign*2.9,4.82,z+.45,.16,.08,z+3.6,0xfffbe1,kind=3)
-            if z%8==0:
-                beam(x,2.94,z,.42,3.8,z+.4,0xe7e6db)
-                beam(x,3.34,z-.03,.45,.37,z+.45,0x35856e)
-                beam(x,4.18,z-.1,2.8,.54,z+.06,0xf5f6ee)
-                beam(x,4.04,z-.12,2.8,.1,z-.1,0x29965a)
+station_sections=[island(5,up,0),island(6,roads[2],roads[7])]
+for section in station_sections:
     for z in [5120,5256]:
         for j in range(27):
-            beam(x,1.1+j*.105,z+j*.36,3.5,.23+j*.21,z+j*.36+.36,0xb8b7b4)
+            t=z+j*.36
+            beam(section(t)[0],1.1+j*.105,t,3.5,.23+j*.21,t+.36,0xb8b7b4)
 beam(4,10,5190,68,5.2,5248,0xb2aaa1)
 beam(4,12.8,5189,69,.46,5249,0xd0d2ce)
 for x in range(-28,37,3):
     beam(x,10.1,5189.85,2.68,2.15,5190,0x415768)
-for x in (-6,10.4,31):
-    for z in range(5192,5248,12):beam(x,3.6,z,1.1,7.8,z+1.2,0x92928d)
+for z in range(5192,5248,12):
+    for x in [31]+[section(z)[0] for section in station_sections]:beam(x,3.6,z,1.1,7.8,z+1.2,0x92928d)
 
 # Curved steel ribs of the pedestrian crossing.
 for z in (232,238.9):
@@ -551,7 +582,7 @@ for z,width,height in [(800,15,17),(1040,38,19),(1260,4,9),(2730,4,9),(3150,14,9
 # Flyover. Leave the through tracks clear below the blue steel spans.
 def level(t):
     return 10.4*ease(t,480,932)
-for z in range(480,1240,4):
+for z in range(480,1320,4):
     a,b=level(z),level(z+4)
     x,x2=branch(z),branch(z+4)
     def span(dx,y,w,h,color):
@@ -567,18 +598,20 @@ for z in range(480,1240,4):
     for side in (-1,1):
         span(.567*side,-.032,.09,.07,0xbbaba1)
         span(2*side,.38,.18,.92,0x39799e if a>5 else 0x77797b)
-    if z in (964,996,1028,1060,1092,1124):
+    if z in (1140,1172,1204,1236,1268,1300):
         # Portal supports for the blue link over the through roads (photo 1).
-        for cx in (-24,44):
+        right=lateral(negishi[1],z)+5
+        for cx in (-24,right):
             beam(cx,4,z,1,9,z+1,0x959998)
-        beam(10,8.82,z,69,.7,z+1,0x447a9d)
-    if z%20==0 and a>1 and z<=900:
+        beam((right-24)/2,8.82,z,right+25,.7,z+1,0x447a9d)
+    if z%20==0 and a>1 and z<=1120:
         beam(x,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
 for x,y,s,w,h,end in columns:
     for t in np.linspace(s,end,5):
         tracks=[(lateral(r,t),elevation(r,t)) for r in active(t)]
-        if 4768<=t<=4822: tracks.append((lead(t),0))
-        if 100<=t<1240: tracks.append((branch(t),level(t)))
+        if 4772<=t<=4826: tracks.append((lead(t),0))
+        if -8<=t<=116: tracks.append((west_siding(t),0))
+        if 322<=t<1320: tracks.append((branch(t),level(t)))
         for cx,cy in tracks:
             if y-h/2<cy+4.3 and y+h/2>cy+.2 and abs(cx-x)-w/2<1.55:
                 raise ValueError(('column clearance',s,x,cx,cy))
@@ -586,7 +619,7 @@ print('CHECK columns',len(columns))
 # Small clusters of foliage along the fence.
 rng=np.random.default_rng(235)
 for z in range(80,5000,7):
-    x=(outer(z)-4.6 if rng.random()<.55 else lateral(active(z)[-1],z)+4.3)
+    x=(boundary(z)-4.6 if rng.random()<.55 else lateral(active(z)[-1],z)+4.3)
     if x<0 and 320<z<2020:continue
     h=rng.uniform(.65,4.7)
     beam(x,h*.27,z,.18,h*.65,z+.19,0x66513a)
@@ -601,7 +634,7 @@ for z in range(80,5000,7):
             emit(casters,[ring[k-1],ring[k],point(a,center+r,b)],col,6)
             emit(casters,[ring[k-1],ring[k],point(a,center-r,b)],shade(col,.65),6)
 
-for z in [120,380,660,850,950,4350,4850,5050,5150,5250,5350]:
+for z in [188,380,660,850,950,4350,4850,5050,5150,5250,5350]:
     beam(-1.59,.94,z,.07,2.64,z+.08,0x454b52)
     beam(-1.59,2.2,z-.04,.54,.54,z+.11,0xffb32e if z==5350 else 0xf3f0e6)
     beam(-1.59,2.2,z-.06,.31,.31,z-.04,0x28323c)
