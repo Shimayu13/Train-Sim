@@ -442,15 +442,15 @@ def island(index,left,right):
         if (index<5 and s<end-12) or (index>=5 and start+4<=s<end-16):
             y=4.78 if index<5 else 5.04
             opening=index>=5 and (5172<=s<=5191 or 5204<=s<=5209 or 5246<=s<=5265)
-            if opening:
-                gap=1.41
-                for side in (-1,1):
-                    beam(x+side*(w/4+gap/2),y,s,w/2-gap+.1,.18,finish,0xc1c6c1,
-                         ex=x2+side*(w2/4+gap/2),ew=w2/2-gap+.1)
+            if index>=5:
+                station_detail.canopy(beam,point,quad,casters,section,s,finish,opening)
             else:
                 slab(y,.18,0xc1c6c1,.2)
             for side in (-1,1):
-                stripe(side,0,y-.05,.14,.26,0x487a71)
+                if index<5:
+                    stripe(side,0,y-.05,.14,.26,0x487a71)
+                elif not opening:
+                    stripe(side,1.35,y-.08,.033,.37,0x797872)
                 if not opening:
                     stripe(side,1.35,y-.19,.185,.115,0x747877)
                     if (s-start)%4==0:
@@ -463,7 +463,13 @@ def island(index,left,right):
                 beam(x,y-.21,s,w,.24,s+.17,0x677476)
                 for dx in ([-1.3,1.3] if index<5 else [0]):
                     beam(x+dx,(y+.9)/2,s,.36,y-1.25,s+.36,0xe7e6db)
-                    beam(x+dx,3.34,s-.03,.39,.37,s+.39,0x35856e)
+                    if index<5:
+                        beam(x+dx,3.34,s-.03,.39,.37,s+.39,0x35856e)
+                    else:
+                        beam(x,2.96,s-.04,.39,.46,s+.39,0xf2eee5)
+                        for h in (2.79,2.95,3.11):
+                            quad(casters,point(x-.19,h-.046,s-.05),point(x+.19,h+.058,s-.05),
+                                 point(x+.19,h+.136,s-.05),point(x-.19,h+.032,s-.05),0xc54f48)
                     if (s-start)%32==0:
                         beam(x+dx,2.38,s-.11,.26,.42,s-.03,0xfac242)
                         beam(x+dx,2.38,s-.16,.15,.15,s-.11,0xc02c21)
@@ -471,6 +477,8 @@ def island(index,left,right):
                 for side in (-1,1):
                     beam(x+side*w*.31,y-.395,s,.065,.081,s+1.25,0x606669,ey=y-.14)
     if index>=5:
+        for t in (start+.23,end-.28):
+            station_detail.end_rail(beam,section,t)
         station_detail.decorate(beam,point,quad,casters,section,'戸 塚','Totsuka',
                                 [5083,5155,5283,5323],5108 if index==5 else None,5093,up_island=index==5)
     elif index<4:
@@ -608,7 +616,15 @@ for section in station_sections:
 beam(4,10,5190,68,5.2,5248,0xb2aaa1)
 beam(4,12.8,5189,69,.46,5249,0xd0d2ce)
 for x in range(-28,37,3):
-    beam(x,10.1,5189.85,2.68,2.15,5190,0x415768)
+    beam(x,10.1,5189.85,2.87,2.72,5190,0x516574 if x%4 else 0x857966)
+    for dx in (-1.45,0,1.45):
+        beam(x+dx,10.1,5189.73,.075,2.88,5189.86,0xd6d6ca)
+    for y in (8.71,10.84,11.49):
+        beam(x,y,5189.72,3,.098,5189.86,0xe8e5d7)
+for t in range(5190,5248,4):
+    beam(4,7.32,t,68,.16,t+.24,0x635e53)
+for y,h,c in [(7.74,.49,0x987f5c),(8.1,.16,0xe7d9b9),(11.98,.66,0xdbd9ce)]:
+    beam(4,y,5189.55,68,h,5190,c)
 for z in (5192,5216,5228,5240):
     for x in [31]+[section(z)[0] for section in station_sections]:beam(x,3.6,z,1.1,7.8,z+1.2,0x92928d)
 

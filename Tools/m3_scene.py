@@ -123,6 +123,7 @@ def track_view(t,x,z):
     return Vector((e+x*dn,n-x*de,z))
 height_profile=np.frombuffer(pack,dtype="<f4",offset=16+route.nbytes,count=route.size).reshape(-1,4)
 for name,t,x,z,target,tx,tz in [
+    ('Canopy',5027,0,2.7,5054,-2,3.45),
     ('Platform',5075,0,2.7,5083,-2,3.15),
     ('Totsuka2',5083,0,3.64,5083,-3.37,3.7),
     ('Totsuka1',5083,-10.03,3.64,5083,-6.66,3.7),

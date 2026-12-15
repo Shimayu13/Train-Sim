@@ -5,7 +5,7 @@ from pathlib import Path
 # Horizontal runs of type, baked once so Blender needs no system font dependency.
 def bake(words):
     from PIL import ImageFont
-    font=ImageFont.truetype(str(next(Path('/System/Library/Fonts').glob('*角*W6*'))),24)
+    font=ImageFont.truetype(str(next(Path('/System/Library/Fonts').glob('*角*W6*'))),40)
     out={}
     for word in words:
         mask=font.getmask(word,mode='L')
@@ -27,7 +27,7 @@ def bake(words):
 fontfile=Path(__file__).with_name('station_signs.json')
 if __name__=='__main__':
     fontfile.write_text(json.dumps(bake(['大 船','戸 塚','Ofuna','Totsuka','横浜・東京方面',
-        '普通','東 京','横 浜','待合室','出口','とつか','大船','横浜','東戸塚','JT 06']),ensure_ascii=False,separators=(',',':')))
+        '普通','東 京','横 浜','待合室','出口','とつか','大船','横浜','東戸塚','JT','JO','06','10','TTK','Yokohama','Higashi-Totsuka','1','2','3','4']),ensure_ascii=False,separators=(',',':')))
 else:
     typefaces=json.loads(fontfile.read_text())
 
@@ -59,15 +59,23 @@ def decorate(beam,point,quad,casters,section,station,roman,signs,board,amenities
                     beam(edge(d),4.49,t+d-.02,.038,.96,t+d+.02,0x636968)
                 beam(edge(-1.24),3.7,t-1.24,.11,.79,t+1.24,0x343c40,ex=edge(1.24))
                 panel(-1.19,1.19,3.35,4.05,.063,0xf5f4ed,9)
-                panel(-1.19,1.19,3.49,3.62,.068,0x258857)
+                panel(-1.19 if side>0 else -1.06,1.06 if side>0 else 1.19,3.49,3.62,.068,0x258857)
+                quad(casters,face(1.06*side,3.62,.068),face(1.18*side,3.555,.068),
+                     face(1.06*side,3.49,.068),face(1.06*side,3.555,.068),0x258857)
                 panel(-.083,.083,3.49,3.62,.071,0xee8a24 if side==1 else 0x3765a1)
                 text(station,0,3.889,.077,.216,0x19232b,project=face)
                 text('とつか',0,3.69,.077,.085,0x19232b,project=face)
                 text(roman,0,3.417,.077,.098,0x19232b,project=face)
                 text('大船',-.86*side,3.555,.078,.092,0xffffff,9,face)
                 text('横浜' if side==1 else '東戸塚',.86*side,3.555,.078,.092,0xffffff,9,face)
-                if side==1:
-                    text('JT 06',-.79,3.855,.077,.102,0x282929,project=face)
+                text('Ofuna',-.86*side,3.416,.076,.065,0x20252a,project=face)
+                text('Yokohama' if side==1 else 'Higashi-Totsuka',.86*side,3.416,.076,.059,0x20252a,project=face)
+                panel(-.85,-.54,3.678,4.018,.073,0x19232b)
+                panel(-.837,-.553,3.69,3.951,.075,0xe38823 if side==1 else 0x235892)
+                panel(-.815,-.575,3.713,3.93,.077,0xffffff,9)
+                text('TTK',-.695,3.984,.08,.049,0xffffff,9,face)
+                text('JT' if side==1 else 'JO',-.695,3.884,.081,.065,0x182526,project=face)
+                text('06' if side==1 else '10',-.695,3.78,.081,.107,0x182526,project=face)
             continue
         for dx in (-.86,.86):
             beam(x+dx,4.36,t,.035,.77,t+.045,0x636968)
@@ -139,3 +147,42 @@ def access(beam,section):
         beam(x+dx,2.21,5205.95,.765,2.21,5206,0xbac1bf)
     beam(x,3.52,5205.92,.69,.23,5206,0x232831)
     beam(x,3.52,5205.9,.19,.085,5205.92,0x79daae,kind=9)
+
+
+def canopy(beam,point,quad,casters,section,s,end,opening):
+    # Folded canopy with the drain at the centre and fascia at both eaves.
+    for side in (-1,1):
+        def vertex(t,outer,dy):
+            x,w=section(t)
+            u=w/2+.1 if outer else (1.41 if opening else 0)
+            return point(x+side*u,5.04+.115*u+dy,t)
+        def span(a,b,low,high):
+            ring=[(False,low),(True,low),(True,high),(False,high)]
+            for i,(outside,h) in enumerate(ring):
+                other,k=ring[i-1]
+                quad(casters,vertex(a,outside,h),vertex(b,outside,h),
+                     vertex(b,other,k),vertex(a,other,k),0xbdbab0 if i==1 else 0xe4e0d7)
+            for t in (a,b):
+                quad(casters,*[vertex(t,o,h) for o,h in ring],0xd4d2c9)
+        span(s,end,-.09,.09)
+        span(s,s+.075,-.196,-.09)
+        x,w=section(s)
+        u,v=section(end)
+        for inset,dy,width,height,col in [(0,0,.13,.26,0xe1ddd4),(.45,-.183,.09,.15,0x989588),
+                                         (1.12,-.215,.16,.18,0x7e807c)]:
+            if opening and min(w,v)/2-inset<1.41:
+                continue
+            beam(x+side*(w/2-inset),5.04+.115*(w/2-inset)+dy,s,width,height,end,col,
+                 ex=u+side*(v/2-inset),ey=5.04+.115*(v/2-inset)+dy)
+    if not opening:
+        beam(x,4.91,s,.26,.15,end,0x696f72,ex=u)
+
+
+def end_rail(beam,section,t):
+    x,w=section(t)
+    for side in (-1,1):
+        length=w/2-.89
+        for y in (1.46,1.83,2.21):
+            beam(x+side*(.61+length/2),y,t,length,.046,t+.048,0x969f9e)
+        for j in range(7):
+            beam(x+side*(.61+length*j/6),1.65,t,.045,1.14,t+.05,0x8c9796)

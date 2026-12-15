@@ -84,6 +84,14 @@ def platform(beam,section,start,end,numbers,obstacles):
                 beam(a,4.16,t,.04,.83,t+.05,0x5d6367)
                 beam(a,3.79,t-.08,.59,.61,t+.05,0x202835)
                 beam(a,3.54,t-.09,.59,.065,t-.08,0x4c9964)
+                if start>0 and n<=4:
+                    from station_detail import typefaces
+                    width,height,runs=typefaces[str(n)]
+                    for l,r,j in runs:
+                        scale=.375/height
+                        beam(a+(l+r-width)*scale/2,3.82+(height/2-j)*scale,t-.102,
+                             (r-l)*scale,scale,t-.08,0xf5f5ed,kind=9)
+                    continue
                 for i,c in enumerate(str(n)):
                     for k in ('012345','12','01643','01623','5612','05623','056234','012','0123456','012356')[int(c)]:
                         dx,dy=((0,2),(1,1),(1,-1),(0,-2),(-1,-1),(-1,1),(0,0))[int(k)]
