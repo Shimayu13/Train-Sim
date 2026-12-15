@@ -431,7 +431,7 @@ def island(index,left,right):
         x,w=section(s)
         x2,w2=section(finish)
         def slab(y,h,color,margin=0):
-            beam(x,y,s,w+margin,h,finish,color,ex=x2,ew=w2+margin)
+            beam(x,y,s,w+margin,h,finish,color,ex=x2,ew=w2+margin,kind=11 if y==.33 else 0)
         def stripe(side,inset,y,sw,h,col,kind=0):
             beam(x+side*(w/2-inset),y,s,sw,h,finish,col,
                  ex=x2+side*(w2/2-inset),kind=kind)
@@ -611,9 +611,14 @@ for x in (-29,63):
     beam(x,4,233,1.18,9,238,0xaaa9a1)
 # Totsuka paired islands, central bridge concourse and entrance stairs.
 station_sections=[island(5,up,0),island(6,roads[2],roads[7])]
+from rail_passengers import waiting
+queues=[(5063,4),(5073,5),(5086,4),(5103,3),(5114,4),(5129,5),(5144,3),
+        (5159,5),(5195,3),(5220,5),(5235,4),(5272,4),(5290,5),(5306,4),(5326,3)]
+waiting(point,emit,casters,station_sections[0],
+        [(side,t+(1 if side<0 else 0),n) for t,n in queues for side in (-1,1)])
 for section in station_sections:
     station_detail.access(beam,section)
-beam(4,10,5190,68,5.2,5248,0xb2aaa1)
+beam(4,10,5190,68,5.2,5248,0xb2aaa1,kind=11)
 beam(4,12.8,5189,69,.46,5249,0xd0d2ce)
 for x in range(-28,37,3):
     beam(x,10.1,5189.85,2.87,2.72,5190,0x516574 if x%4 else 0x857966)

@@ -48,7 +48,7 @@ private struct OfunaPack {
             throw CocoaError(.fileReadUnknown)
         }
         let loader = MTKTextureLoader(device:gpu)
-        photos = try ["14204-data47", "14204-data48", "OfunaBalcony"].map { tile in
+        photos = try ["14204-data47", "14204-data48", "OfunaBalcony", "StationConcrete"].map { tile in
             guard let file = Bundle.module.url(forResource:tile,withExtension:"png")
                 else { throw CocoaError(.fileNoSuchFile) }
             return try loader.newTexture(URL:file,options:[.SRGB:false,.generateMipmaps:true])
@@ -300,6 +300,7 @@ public final class PracticeView: MTKView {
         encoder.setFragmentTexture(route.photos[0],index:4)
         encoder.setFragmentTexture(route.photos[1],index:5)
         encoder.setFragmentTexture(route.photos[2],index:6)
+        encoder.setFragmentTexture(route.photos[3],index:7)
         let aspect = Float(drawableSize.width / max(1, drawableSize.height)) * mapping.y / mapping.x
 
         var camera = SIMD4(eye.position(frontMeters: meters), aspect)

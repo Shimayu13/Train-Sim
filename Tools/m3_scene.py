@@ -14,7 +14,7 @@ bits=values[:,:,3]
 surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast']):
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -59,6 +59,28 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
         tex.layer_name='Paint'
     tex.location=(-500,300)
     tree.links.new(tex.outputs['Color'],shader.inputs['Base Color'])
+    if k==11:
+        coord=tree.nodes.new('ShaderNodeTexCoord')
+        size=tree.nodes.new('ShaderNodeVectorMath')
+        size.operation='SCALE'
+        size.inputs['Scale'].default_value=1/3.8
+        tree.links.new(coord.outputs['Object'],size.inputs[0])
+        floor=tree.nodes.new('ShaderNodeTexImage')
+        floor.image=bpy.data.images.load(str((root/'StationConcrete.png').resolve()))
+        floor.image.pack()
+        floor.projection='BOX'
+        tree.links.new(size.outputs[0],floor.inputs['Vector'])
+        bump=tree.nodes.new('ShaderNodeBump')
+        bump.inputs['Distance'].default_value=.012
+        bump.inputs['Strength'].default_value=.34
+        tree.links.new(floor.outputs[0],bump.inputs['Height'])
+        tree.links.new(bump.outputs[0],shader.inputs['Normal'])
+        mix=tree.nodes.new('ShaderNodeMixRGB')
+        mix.blend_type='OVERLAY'
+        mix.inputs[0].default_value=.43
+        tree.links.new(tex.outputs[0],mix.inputs[1])
+        tree.links.new(floor.outputs[0],mix.inputs[2])
+        tree.links.new(mix.outputs[0],shader.inputs['Base Color'])
     if k==10:
         coord=tree.nodes.new('ShaderNodeTexCoord')
         stones=tree.nodes.new('ShaderNodeTexVoronoi')

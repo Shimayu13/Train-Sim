@@ -64,7 +64,7 @@ Daylight daylight(float4 sun) {
     if(sun.w==2) horizon*=.64;
     return {day,direct,haze,ambient,tint,horizon};
 }
-fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], texture2d<float> balconyTile [[texture(6)]], constant float4 &sun [[buffer(0)]]) {
+fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], texture2d<float> balconyTile [[texture(6)]], texture2d<float> concrete [[texture(7)]], constant float4 &sun [[buffer(0)]]) {
     Daylight d=daylight(sun);
     float fog = smoothstep(8.0,360.0,in.distance*d.haze);
     float3 paint=in.color;
@@ -82,6 +82,13 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float3 normal=cross(dfdx(in.world),dfdy(in.world));
         float span=abs(normal.x)>abs(normal.z) ? in.world.z : in.world.x;
         paint=balconyTile.sample(tiled,float2(span/27.,1.-(in.world.y+.42)/19.)).rgb;
+    } else if(in.kind==11) {
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
+        float3 normal=abs(cross(dfdx(in.world),dfdy(in.world)));
+        float2 uv=normal.y>max(normal.x,normal.z) ? in.world.xz :
+                  float2(normal.x>normal.z ? in.world.z : in.world.x,in.world.y);
+        float grit=concrete.sample(tiled,uv/3.8).g;
+        paint*=.55+.94*grit;
     } else if(in.kind==10) {
         float2 p=in.world.xz*21.;
         float fade=1.-smoothstep(.35,1.6,max(length(dfdx(p)),length(dfdy(p))));
