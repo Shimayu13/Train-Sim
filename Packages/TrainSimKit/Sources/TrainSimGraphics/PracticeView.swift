@@ -3,6 +3,7 @@ import TrainSimViewModel3D
 
 // East, north and unit forward vector at one-metre intervals, starting at -50 m.
 private struct OfunaPack {
+    let traffic: RouteTraffic
     let points: [SIMD4<Float>]
     let profiles: [SIMD4<Float>]
     let photos: [any MTLTexture]
@@ -47,6 +48,7 @@ private struct OfunaPack {
         guard let buffer = data.withUnsafeBytes({gpu.makeBuffer(bytes:$0.baseAddress!+offset,length:data.count-offset)}) else {
             throw CocoaError(.fileReadUnknown)
         }
+        traffic = try RouteTraffic(gpu:gpu)
         let loader = MTKTextureLoader(device:gpu)
         photos = try ["14204-data47", "14204-data48", "OfunaBalcony", "StationConcrete"].map { tile in
             guard let file = Bundle.module.url(forResource:tile,withExtension:"png")
@@ -98,7 +100,7 @@ public final class PracticeView: MTKView {
             default: crowdLimit = 10
             }
             #if os(macOS)
-            isPaused = lighting.sky != 2 && !(4810...5359).contains(meters)
+            isPaused = false
             enableSetNeedsDisplay = isPaused
             preferredFramesPerSecond = 60
             #endif
@@ -138,13 +140,6 @@ public final class PracticeView: MTKView {
     }
     public var meters: Double = 0 {
         didSet {
-            #if os(macOS)
-            let visible = 4810.0...5359.0
-            if visible.contains(meters) != visible.contains(oldValue) {
-                isPaused = sun.w != 2 && !visible.contains(meters)
-                enableSetNeedsDisplay = isPaused
-            }
-            #endif
             if meters != oldValue { invalidateFrame() }
         }
     }
@@ -246,7 +241,9 @@ public final class PracticeView: MTKView {
         if shadowDirty { shadowSun = skyLight }
         skyLight = shadowSun
         var crowd = SIMD2<Float>(Float(glassClock?(now) ?? now), crowdLimit)
-        if lastShadowZ != z || (4810...5359).contains(meters) {
+        let vehicles = route.traffic.visible(at:glassClock?(now) ?? now, eye:SIMD2(pose.x,pose.y))
+        var identity = matrix_identity_float4x4
+        if lastShadowZ != z || !vehicles.isEmpty || (4810...5359).contains(meters) {
             let outside = MTLRenderPassDescriptor()
             outside.depthAttachment.texture = exteriorMap
             outside.depthAttachment.loadAction = .clear
@@ -261,11 +258,13 @@ public final class PracticeView: MTKView {
                 light.setVertexBytes(&skyLight,length:16,index:2)
                 light.setVertexBytes(&pose,length:16,index:3)
                 light.setVertexBytes(&profile,length:16,index:5)
+                light.setVertexBytes(&identity,length:64,index:7)
                 let range = route.visible(z,shadows:true)
                 light.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
+                RouteTraffic.draw(vehicles,light)
             }
             light.endEncoding()
-            lastShadowZ = z
+            lastShadowZ = vehicles.isEmpty ? z : nil
         }
         if shadowDirty, let mesh, let shadowPipeline {
             let caster = MTLRenderPassDescriptor()
@@ -327,10 +326,12 @@ public final class PracticeView: MTKView {
         encoder.setVertexBytes(&crowd,length:8,index:6)
         encoder.setVertexBytes(&pose,length:16,index:4)
         encoder.setVertexBytes(&profile,length:16,index:5)
+        encoder.setVertexBytes(&identity,length:64,index:7)
         for shadows in [true,false] {
             let range = route.visible(z,shadows:shadows)
             encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
         }
+        RouteTraffic.draw(vehicles,encoder)
         if let glass, let wetScene {
             encoder.endEncoding()
             guard let composite = command.makeRenderCommandEncoder(descriptor:pass) else { return }

@@ -48,9 +48,9 @@ float3 passengerPose(RoutePoint v,float2 crowd) {
 }
 vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[buffer(0)]],
                                device const RoutePoint *points [[buffer(1)]],
-                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]]) {
+                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]]) {
     RoutePoint v=points[id];
-    float3 world=passengerPose(v,crowd);
+    float3 world=(vehicle*float4(passengerPose(v,crowd),1)).xyz;
     float3 p=relativePoint(world,pose,profile)-float3(camera.xy,0);
     float2 front=cabFocal(camera.x)*float2(p.x,camera.w*p.y)-float2(0,.12*p.z);
     uint bits=as_type<uint>(v.tint);
@@ -140,6 +140,12 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
             paint=facade.y<.08 ? float3(.33,.30,.28) : float3(.69,.66,.60);
             emission=0;
         }
+        // Recessed panes, horizontal sill and thin floor joint.
+        float band=1.-smoothstep(35.,155.,in.distance);
+        if(facade.y>.19 && facade.y<.24 && facade.x>.09 && facade.x<.91)
+            paint=mix(paint,float3(.76,.74,.7),band*.8);
+        paint*=1.-band*(.26*(1.-smoothstep(.0,.028,facade.y))+
+                          .24*(1.-smoothstep(.0,.065,abs(facade.y-.86))));
         paint*=.68+.32*smoothstep(0.,.25,1.-facade.y);
         paint*=.64+.36*smoothstep(0.,4.,in.world.y);
     } else if(in.kind==3) {
@@ -206,8 +212,8 @@ float3 exteriorSpace(float3 p,float3 sun) {
     return q;
 }
 vertex float4 exteriorVertex(uint id [[vertex_id]],device const RoutePoint *points [[buffer(1)]],
-                            constant float4 &sun [[buffer(2)]],constant float4 &pose [[buffer(3)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]]) {
-    float3 p=relativePoint(passengerPose(points[id],crowd),pose,profile);
+                            constant float4 &sun [[buffer(2)]],constant float4 &pose [[buffer(3)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]]) {
+    float3 p=relativePoint((vehicle*float4(passengerPose(points[id],crowd),1)).xyz,pose,profile);
     return float4(exteriorSpace(float3(p.x,p.z,p.y-1.05),sun.xyz),1);
 }
 float exteriorVisibility(float3 p,float3 sun,depth2d<float> map) {

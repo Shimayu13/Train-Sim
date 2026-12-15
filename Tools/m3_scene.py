@@ -10,6 +10,10 @@ pack=(root/'Ofuna.m3pack').read_bytes()
 assert pack[:4]==b'M3A4'
 offset=16+32*int.from_bytes(pack[4:8],'little')
 values=np.frombuffer(pack[:-118*4],'<u4',offset=offset).reshape(-1,3,4)
+import sys
+sys.path.insert(0,str(Path(__file__).parent))
+from m3_traffic import snapshot
+values=np.concatenate((values,snapshot(root/'OfunaTraffic.bin',141)))
 bits=values[:,:,3]
 surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
 surface[(surface>=32)&(surface<128)]=0
@@ -60,6 +64,24 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
         tex.layer_name='Paint'
     tex.location=(-500,300)
     tree.links.new(tex.outputs['Color'],shader.inputs['Base Color'])
+    if k==1:
+        # Recessed panes on plain LOD1 walls, leaving photo-atlas buildings intact.
+        faces=coords.reshape(-1,3,3)
+        normals=np.cross(faces[:,1]-faces[:,0],faces[:,2]-faces[:,0])
+        use_y=np.repeat(abs(normals[:,0])>abs(normals[:,1]),3)
+        span=np.where(use_y,coords[:,1],coords[:,0])
+        uv=mesh.uv_layers.new()
+        uv.data.foreach_set('uv',np.column_stack((span*.34,(coords[:,2]+.42)*.323)).astype('f').ravel())
+        panes=tree.nodes.new('ShaderNodeTexBrick')
+        panes.offset=0
+        for key,val in [('Scale',1),('Brick Width',1),('Row Height',1),
+                        ('Mortar Size',.165),('Mortar Smooth',.018)]:
+            panes.inputs[key].default_value=val
+        panes.inputs['Color1'].default_value=(.044,.083,.108,1)
+        panes.inputs['Color2'].default_value=(.155,.215,.24,1)
+        tree.links.new(tree.nodes.new('ShaderNodeTexCoord').outputs['UV'],panes.inputs['Vector'])
+        tree.links.new(tex.outputs[0],panes.inputs['Mortar'])
+        tree.links.new(panes.outputs[0],shader.inputs['Base Color'])
     if k==12:
         shader.inputs['Base Color'].default_value=(.92,.51,.038,1)
         for link in list(shader.inputs['Base Color'].links):
@@ -171,6 +193,9 @@ def track_view(t,x,z):
     return Vector((e+x*dn,n-x*de,z))
 height_profile=np.frombuffer(pack,dtype="<f4",offset=16+route.nbytes,count=route.size).reshape(-1,4)
 for name,t,x,z,target,tx,tz in [
+    ('Traffic',2290,0,3.1,2335,2,2.3),
+    ('FreightTraffic',2280,-30,13,2320,-9,2),
+    ('BridgeTraffic',3958,4,22,4025,-4,9),
     ('Paving',5070,-2.55,1.95,5072,-2.25,1.1),
     ('Canopy',5027,0,2.7,5054,-2,3.45),
     ('Platform',5075,0,2.7,5083,-2,3.15),

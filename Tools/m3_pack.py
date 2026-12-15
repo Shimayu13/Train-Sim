@@ -665,7 +665,10 @@ for side in (-1,1):
     for i in range(30):
         z=217.5-2*i
         beam(17+side*47,5.98-i*.2,z,4,.42,z-2,0xa3aeb4,ey=5.78-i*.2)
-for z,width,height in [(800,15,17),(1040,38,19),(1260,4,19),(2730,4,9),(3150,14,9),(4020,10,9)]:
+bridges=[(800,15,17),(1040,38,19),(1260,4,19),(2730,4,9),(3150,14,9),(4020,10,9)]
+from m3_traffic import export as export_traffic
+export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],bridges)
+for z,width,height in bridges:
     beam(-4,height,z,120,1.35,z+width,0x737f88)
     if width>=10:
         for x in range(-62,54,6):
