@@ -19,7 +19,11 @@ surface=np.where(bits>>31,4+((bits>>30)&1),bits>>24)
 surface[(surface>=32)&(surface<128)]=0
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete','Tactile tiles']):
+def render_preview():
+    if '--traffic-only' not in sys.argv or Path(scene.render.filepath).stem in ('Traffic','FreightTraffic','BridgeTraffic'):
+        bpy.ops.render.render(write_still=True)
+
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete','Tactile tiles','Brushed train steel','Tinted train glazing']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -37,6 +41,10 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
     tree=mat.node_tree
     shader=tree.nodes.get('Principled BSDF')
     shader.inputs['Roughness'].default_value=.78
+    if k in (13,14):
+        shader.inputs['Metallic'].default_value=.72 if k==13 else .08
+        shader.inputs['Roughness'].default_value=.31 if k==13 else .105
+        shader.inputs['Coat Weight'].default_value=.14 if k==13 else .65
     if k==7:
         faces=coords.reshape(-1,3,3)
         normals=np.cross(faces[:,1]-faces[:,0],faces[:,2]-faces[:,0])
@@ -175,7 +183,7 @@ scene.render.resolution_x=1280
 scene.render.resolution_y=720
 scene.render.resolution_percentage=100
 scene.render.filepath=str(folder/'Ofuna-Cycles.png')
-bpy.ops.render.render(write_still=True)
+render_preview()
 
 bpy.ops.object.camera_add(location=(388,4910,82))
 arrival=bpy.context.object
@@ -184,7 +192,7 @@ arrival.rotation_euler=(Vector((303,5140,3))-arrival.location).to_track_quat('-Z
 arrival.data.lens=38
 scene.camera=arrival
 scene.render.filepath=str(folder/'Totsuka.png')
-bpy.ops.render.render(write_still=True)
+render_preview()
 
 # Track-relative view of the two through freight tracks below the flyover.
 route=np.frombuffer(pack,dtype='<f4',count=(offset-16)//8,offset=16).reshape(-1,4)
@@ -195,7 +203,7 @@ height_profile=np.frombuffer(pack,dtype="<f4",offset=16+route.nbytes,count=route
 for name,t,x,z,target,tx,tz in [
     ('Traffic',2290,0,3.1,2335,2,2.3),
     ('FreightTraffic',2280,-30,13,2320,-9,2),
-    ('BridgeTraffic',3958,4,22,4025,-4,9),
+    ('BridgeTraffic',3775,5,39,3842,5,7),
     ('Paving',5070,-2.55,1.95,5072,-2.25,1.1),
     ('Canopy',5027,0,2.7,5054,-2,3.45),
     ('Platform',5075,0,2.7,5083,-2,3.15),
@@ -213,7 +221,7 @@ for name,t,x,z,target,tx,tz in [
     preview.data.lens=38
     scene.camera=preview
     scene.render.filepath=str(folder/(name+'.png'))
-    bpy.ops.render.render(write_still=True)
+    render_preview()
 
 bpy.ops.object.camera_add(location=track_view(4484,0,2.7))
 signal=bpy.context.object
@@ -222,7 +230,7 @@ signal.rotation_euler=(track_view(4510,-2,4.45)-signal.location).to_track_quat('
 signal.data.lens=45
 scene.camera=signal
 scene.render.filepath=str(folder/'Wayside.png')
-bpy.ops.render.render(write_still=True)
+render_preview()
 
 bpy.ops.object.camera_add(location=track_view(1040,-43,47))
 freight=bpy.context.object
@@ -231,7 +239,7 @@ freight.rotation_euler=(track_view(1200,-1,3)-freight.location).to_track_quat('-
 freight.data.lens=40
 scene.camera=freight
 scene.render.filepath=str(folder/'Freight.png')
-bpy.ops.render.render(write_still=True)
+render_preview()
 
 bpy.ops.object.camera_add(location=track_view(1810,32,47))
 fly=bpy.context.object
@@ -240,7 +248,7 @@ fly.rotation_euler=(track_view(1970,2,6)-fly.location).to_track_quat('-Z','Y').t
 fly.data.lens=38
 scene.camera=fly
 scene.render.filepath=str(folder/'Yokosuka.png')
-bpy.ops.render.render(write_still=True)
+render_preview()
 
 bpy.ops.object.camera_add(location=track_view(4760,-12,65))
 cross=bpy.context.object
@@ -249,7 +257,7 @@ cross.rotation_euler=(track_view(4893,1,3)-cross.location).to_track_quat('-Z','Y
 cross.data.lens=51
 scene.camera=cross
 scene.render.filepath=str(folder/'Totsuka-Cross.png')
-bpy.ops.render.render(write_still=True)
+render_preview()
 
 # Station throat looking north along the four islands.
 cam.location=(33,22,65)
@@ -258,4 +266,4 @@ cam.data.lens=32
 scene.camera=cam
 scene.render.filepath=str(folder/'Ofuna-Throat.png')
 bpy.ops.wm.save_as_mainfile(filepath=str(folder/"Ofuna.blend"))
-bpy.ops.render.render(write_still=True)
+render_preview()

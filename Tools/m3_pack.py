@@ -614,13 +614,13 @@ for z in range(90,4940,160):
     beam(x,1.5,z+.04,.95,.08,z+.96,0x808983)
     for j in range(5):
         beam(x,1.06+j*.06,z+.08,.52,.023,z+.11,0x535955)
-beam(17,9,232,94,1.18,239,0xbcc9c6)
-for z in (232,238.9):
-    beam(17,10.78,z,94,.09,z+.09,0xa9b8b7)
-    for x in range(-30,65,2):
+beam(7,9,232,78,1.18,237,0xbcc9c6)
+for z in (232,236.9):
+    beam(7,10.78,z,78,.09,z+.09,0xa9b8b7)
+    for x in range(-32,47,2):
         beam(x,10.18,z,.07,1.2,z+.07,0x879493)
-for x in (-29,63):
-    beam(x,4,233,1.18,9,238,0xaaa9a1)
+for x in (-31,45):
+    beam(x,4,233,1.18,9,236,0xaaa9a1)
 # Totsuka paired islands, central bridge concourse and entrance stairs.
 station_sections=[island(5,up,0),island(6,roads[2],roads[7])]
 from rail_passengers import waiting
@@ -646,10 +646,10 @@ for z in (5192,5216,5228,5240):
     for x in [31]+[section(z)[0] for section in station_sections]:beam(x,3.6,z,1.1,7.8,z+1.2,0x92928d)
 
 # Curved steel ribs of the pedestrian crossing.
-for z in (232,238.9):
-    for i in range(46):
-        x=-29+2*i
-        def arch(u):return 10.6+4.7*(1-((u-17)/46)**2)
+for z in (232,236.9):
+    for i in range(38):
+        x=-31+2*i
+        def arch(u):return 10.6+4.7*(1-((u-7)/38)**2)
         y,h=arch(x),arch(x+2)
         quad(casters,point(x,y,z),point(x+2,h,z),point(x+2,h+.2,z),point(x,y+.2,z),0xb8c5c8)
         beam(x,(y+10)/2,z,.1,y-10,z+.1,0xb1bdbd)
@@ -658,26 +658,19 @@ for side in (-1,1):
     for i in range(32):
         def ramp(j,dx,dy):
             t=j*math.pi/32
-            return point(17+side*(47+(9+dx)*math.sin(t)),9.5-j*.11+dy,226.5+(9+dx)*math.cos(t))
+            return point(7+side*(38+(9+dx)*math.sin(t)),9.59-j*.106+dy,225.5+(9+dx)*math.cos(t))
         quad(casters,ramp(i,-2,0),ramp(i,2,0),ramp(i+1,2,0),ramp(i+1,-2,0),0x818993)
         for dx in (-2,2):
             quad(casters,ramp(i,dx,-.55),ramp(i,dx,.65),ramp(i+1,dx,.65),ramp(i+1,dx,-.55),0xadbbbf)
     for i in range(30):
-        z=217.5-2*i
-        beam(17+side*47,5.98-i*.2,z,4,.42,z-2,0xa3aeb4,ey=5.78-i*.2)
-bridges=[(800,15,17),(1040,38,19),(1260,4,19),(2730,4,9),(3150,14,9),(4020,10,9)]
+        z=216.5-2*i
+        beam(7+side*38,5.98-i*.2,z,4,.42,z-2,0xa3aeb4,ey=5.78-i*.2)
+from m3_bridges import build as build_bridges
 from m3_traffic import export as export_traffic
-export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],bridges)
-for z,width,height in bridges:
-    beam(-4,height,z,120,1.35,z+width,0x737f88)
-    if width>=10:
-        for x in range(-62,54,6):
-            beam(x,height+.69,z+width/2,3,.025,z+width/2+.16,0xf0eee4)
-    for t in (z,z+width-.3):
-        beam(-4,height+1.1,t,120,1,.32+t,0xaab3b8)
-        beam(-4,height-.35,t-.05,120,.9,t+.35,0x467495)
-    for x in (-58,-31,52 if z<=1260 else 32):
-        beam(x,height/2-.55,z+1,2,height,z+width-1,0x999b9a)
+clearance=np.array([point(x,0,t)[::2] for t in range(0,5501,2)
+                    for x in [lateral(r,t) for r in active(t)]+([branch(t)] if 322<=t<1320 else [])])
+bridges=build_bridges(point,clearance,quad,casters)
+export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],roads[7],negishi[1],bridges)
 # Flyover. Leave the through tracks clear below the blue steel spans.
 def level(t):
     return 10.4*ease(t,480,932)

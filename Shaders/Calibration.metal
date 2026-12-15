@@ -23,6 +23,7 @@ struct TrackVertex {
     float2 atlasUV;
     float lateral;
     uint kind [[flat]];
+    float3 sight;
 };
 float3 relativePoint(float3 p,float4 pose,float4 profile) {
     float2 delta=p.xz-pose.xy;
@@ -58,7 +59,7 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
     if(surface>=32) surface=0;
     float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
     return {float4((front-mapping.zw*p.z)/mapping.xy,1.0002*p.z-.10,p.z),
-            float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface};
+            float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface,world-float3(pose.x,camera.y+profile.x,pose.y)};
 }
 
 struct Daylight {
@@ -88,6 +89,23 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         return float4(mix(paint*1.35,d.horizon,fog*.85),1);
     } else if(in.kind==9) {
         emission=paint*.36;
+    } else if(in.kind==13 || in.kind==14) {
+        // Analytic sky/ground reflection, independent of triangle winding.
+        float3 n=cross(dfdx(in.world),dfdy(in.world));
+        n*=rsqrt(max(dot(n,n),1.e-20f));
+        float3 ray=normalize(in.sight);
+        float3 r=reflect(ray,n);
+        float edge=pow(saturate(1-abs(dot(n,ray))),5.f);
+        float3 sky=mix(d.horizon,float3(.28,.52,.81)*d.day,smoothstep(.01,.65,r.y));
+        float3 env=mix(float3(.16,.15,.14)*d.day,sky,smoothstep(-.12,.13,r.y));
+        float spec=saturate(dot(r,float3(sun.x,sun.z,sun.y)));
+        if(in.kind==14) {
+            paint=mix(paint,env,.18+.53*edge);
+            paint+=d.direct*pow(spec,180.f)*.65;
+        } else {
+            paint=mix(paint,env,.22+.17*edge);
+            paint+=d.direct*.36*pow(spec,24.f);
+        }
     } else if(in.kind==6) {
         float3 leaf=floor(in.world*11.);
         float noise=fract(sin(dot(leaf,float3(4.65,12.11,5.37)))*5361.41);
