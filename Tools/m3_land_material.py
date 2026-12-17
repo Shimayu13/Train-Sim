@@ -27,9 +27,36 @@ def configure(k,tree,shader,mesh,root,coords,colors,paint):
         tex=image('LeafSpray')
         link(node('TexCoord',-1120,80).outputs['UV'],tex.inputs['Vector'])
         link(tex.outputs[0],shader.inputs['Base Color'])
-        link(tex.outputs['Alpha'],shader.inputs['Alpha'])
+        # Reduce harsh card-on-card shadows without losing the visible silhouette.
+        path=node('LightPath',-850,-220)
+        weight=node('Math',-630,-250)
+        weight.operation='MULTIPLY_ADD'
+        link(path.outputs['Is Shadow Ray'],weight.inputs[0])
+        weight.inputs[1].default_value=-.68
+        weight.inputs[2].default_value=1
+        alpha=node('Math',-410,-250)
+        alpha.operation='MULTIPLY'
+        link(tex.outputs['Alpha'],alpha.inputs[0])
+        link(weight.outputs[0],alpha.inputs[1])
+        # Thin leaves scatter light through both sides. Keep the silhouette
+        # outside the scattering mix, so holes stay fully transparent.
+        shader.inputs['Roughness'].default_value=.95
+        shader.inputs['Specular IOR Level'].default_value=.08
         link(tex.outputs[0],shader.inputs['Emission Color'])
-        shader.inputs['Emission Strength'].default_value=.18
+        shader.inputs['Emission Strength'].default_value=.58
+        back=node('BsdfTranslucent',-140,380)
+        link(tex.outputs[0],back.inputs['Color'])
+        scatter=node('MixShader',330,130)
+        scatter.inputs[0].default_value=.46
+        link(shader.outputs[0],scatter.inputs[1])
+        link(back.outputs[0],scatter.inputs[2])
+        cutout=node('MixShader',540,130)
+        link(alpha.outputs[0],cutout.inputs[0])
+        link(node('BsdfTransparent',310,-120).outputs[0],cutout.inputs[1])
+        link(scatter.outputs[0],cutout.inputs[2])
+        output=next(n for n in tree.nodes if n.type=='OUTPUT_MATERIAL')
+        output.location=(790,130)
+        link(cutout.outputs[0],output.inputs['Surface'])
         return
     if k in (23,24):
         uv=mesh.uv_layers.new()

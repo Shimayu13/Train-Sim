@@ -4,7 +4,7 @@ from math import sin, cos, radians, atan2, asin
 from mathutils import Vector
 from pathlib import Path
 
-def illuminate(scene,hour=12):
+def illuminate(scene,hour=12,photographic=True):
     # Same east / north / up basis and reference day as CabLighting.swift.
     lat=radians(35.354)
     a=radians((hour-12)*15+4.531)
@@ -42,6 +42,95 @@ def illuminate(scene,hour=12):
     scene.view_settings.view_transform='AgX'
     scene.view_settings.look='AgX - Medium High Contrast'
     scene['Ofuna_hour']=hour
+    if photographic:
+        optics(scene,sun,sky,background,altitude,t)
+
+def optics(scene,sun,sky,background,altitude,t):
+    # Preserve diffuse skylight in covered platforms while tinting direct sky views.
+    tree=scene.world.node_tree
+    link=tree.links.new
+    day=max(0,min(1,altitude/.18))
+    sun.data.energy*=1.16
+    sun.data.color=(1,.54+.41*t,.32+.52*t)
+    sky.dust_density=.72
+    sky.air_density=1.08
+    background.inputs['Strength'].default_value=.003+.202*day
+    path=tree.nodes.new('ShaderNodeLightPath')
+    path.location=(-980,510)
+    incoming=tree.nodes.new('ShaderNodeNewGeometry')
+    incoming.location=(-1240,900)
+    split=tree.nodes.new('ShaderNodeSeparateXYZ')
+    split.location=(-1010,900)
+    link(incoming.outputs['Incoming'],split.inputs[0])
+    elevation=tree.nodes.new('ShaderNodeMath')
+    elevation.location=(-820,900)
+    elevation.operation='ABSOLUTE'
+    link(split.outputs['Z'],elevation.inputs[0])
+    ramp=tree.nodes.new('ShaderNodeValToRGB')
+    ramp.location=(-605,880)
+    ramp.color_ramp.interpolation='EASE'
+    low,high=ramp.color_ramp.elements
+    low.color=(.76,.92,1.05,1)
+    high.position=.45
+    high.color=(.24,.66,1.27,1)
+    link(elevation.outputs[0],ramp.inputs[0])
+    strength=tree.nodes.new('ShaderNodeMath')
+    strength.location=(-620,460)
+    strength.operation='MULTIPLY'
+    strength.inputs[1].default_value=day*(.42+.58*t)
+    link(path.outputs['Is Camera Ray'],strength.inputs[0])
+    tone=tree.nodes.new('ShaderNodeMixRGB')
+    tone.location=(-310,370)
+    tone.blend_type='MULTIPLY'
+    link(strength.outputs[0],tone.inputs[0])
+    link(sky.outputs[0],tone.inputs[1])
+    link(ramp.outputs[0],tone.inputs[2])
+    link(tone.outputs[0],background.inputs[0])
+    scene.view_settings.exposure=.06*day
+    # The K scenery uses a camera-only airlight emission. Match it to the sky,
+    # including dusk, without touching signal lamps or other emissive materials.
+    for obj in scene.objects:
+        if obj.type!='MESH':continue
+        for mat in obj.data.materials:
+            if not mat or not mat.use_nodes:continue
+            for node in mat.node_tree.nodes:
+                if node.type=='EMISSION' and tuple(round(v,2) for v in node.inputs[0].default_value[:3])==(.54,.66,.77):
+                    node.label='Ofuna airlight'
+                if node.label=='Ofuna airlight':
+                    node.inputs[0].default_value=(.65-.24*t,.49+.11*t,.38+.44*t,1)
+                    node.inputs[1].default_value=.018+day*(.52+.43*t)
+    # Keep the original image dominant. Only very bright sources bloom.
+    scene.use_nodes=True
+    nodes=scene.node_tree.nodes
+    links=scene.node_tree.links
+    glare=nodes.get('Ofuna lens')
+    if not glare:
+        glare=nodes.new('CompositorNodeGlare')
+        glare.name='Ofuna lens'
+        glare.glare_type='FOG_GLOW'
+        glare.quality='HIGH'
+        source=next(n for n in nodes if n.type=='R_LAYERS')
+        result=next(n for n in nodes if n.type=='COMPOSITE')
+        glare.location=(50,0)
+        result.location=(560,0)
+        links.new(source.outputs['Image'],glare.inputs['Image'])
+        lift=nodes.new('CompositorNodeMixRGB')
+        lift.name='Ofuna shadow floor'
+        lift.blend_type='ADD'
+        lift.location=(310,0)
+        links.new(glare.outputs['Image'],lift.inputs[1])
+        links.new(lift.outputs[0],result.inputs['Image'])
+    lift=nodes['Ofuna shadow floor']
+    lift.inputs[0].default_value=day
+    lift.inputs[2].default_value=(.002,.0025,.0034,1)
+    if glare.inputs.get('Threshold'):
+        glare.inputs['Threshold'].default_value=2.2
+        glare.inputs['Strength'].default_value=.065
+        glare.inputs['Size'].default_value=.15
+    else:
+        glare.threshold=2.2
+        glare.mix=-.935
+        glare.size=7
 
 if __name__=='__main__':
     scene=bpy.context.scene

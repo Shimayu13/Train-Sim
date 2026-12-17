@@ -10,10 +10,14 @@ root=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources')
 track_review='--track-review' in sys.argv
 landscape='--landscape-review' in sys.argv
 streets='--streets-review' in sys.argv
-finish='--finish-review' in sys.argv
+skyline='--skyline-review' in sys.argv
+grove=skyline or '--grove-review' in sys.argv
+lots=grove or '--lots-review' in sys.argv
+homes=lots or '--homes-review' in sys.argv
+finish=homes or '--finish-review' in sys.argv
 match_review=finish or '--match-review' in sys.argv
 review=match_review or streets or landscape or '--overhead-review' in sys.argv
-review_dir=folder/('Match' if match_review else 'Streets' if streets else 'Landscape' if landscape else 'Overhead')
+review_dir=folder/('Skyline' if skyline else 'Grove' if grove else 'Lots' if lots else 'Homes' if homes else 'Match' if match_review else 'Streets' if streets else 'Landscape' if landscape else 'Overhead')
 if '--baseline' in sys.argv:
     review_dir=review_dir/'before'
 source=review_dir if review else folder/'Track' if track_review else root
@@ -178,6 +182,36 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
     if k in (3,8,9):
         tree.links.new(tex.outputs['Color'],shader.inputs['Emission Color'])
         shader.inputs['Emission Strength'].default_value=0.38 if k==9 else 3
+    if (skyline or not review and not track_review) and k in (0,1,2,4,5,6,7,23,24,27,30):
+        # Camera-only aerial perspective. Leave shadow and bounce rays intact.
+        def node(kind,x,y):
+            result=tree.nodes.new('ShaderNode'+kind)
+            result.location=(x,y)
+            return result
+        depth=node('CameraData',-400,820)
+        haze=node('MapRange',-150,820)
+        haze.interpolation_type='SMOOTHERSTEP'
+        haze.inputs[1].default_value=52
+        haze.inputs[2].default_value=1280
+        haze.inputs[4].default_value=.68
+        link=tree.links.new
+        link(depth.outputs['View Distance'],haze.inputs[0])
+        factor=node('Math',100,820)
+        factor.operation='MULTIPLY'
+        link(haze.outputs[0],factor.inputs[0])
+        link(node('LightPath',-160,520).outputs['Is Camera Ray'],factor.inputs[1])
+        air=node('Emission',280,540)
+        air.inputs[0].default_value=(.54,.66,.77,1)
+        mix=node('MixShader',540,340)
+        link(factor.outputs[0],mix.inputs[0])
+        link(shader.outputs[0],mix.inputs[1])
+        link(air.outputs[0],mix.inputs[2])
+        output=next(o for o in tree.nodes if o.type=='OUTPUT_MATERIAL')
+        output.location=(780,340)
+        link(mix.outputs[0],output.inputs['Surface'])
+if not review and not track_review:
+    from m3_weathering import apply
+    apply(scene)
 from m3_daylight import illuminate
 illuminate(scene)
 bpy.ops.object.camera_add(location=(130,-90,95))
@@ -291,12 +325,15 @@ cam.rotation_euler=(Vector((67,196,1))-cam.location).to_track_quat('-Z','Y').to_
 cam.data.lens=32
 scene.camera=cam
 scene.render.filepath=str(folder/'Ofuna-Throat.png')
+if skyline:
+    for camera in bpy.data.cameras:
+        camera.clip_end=max(2000,camera.clip_end)
 if finish:
-    target=folder/'Finish'
+    target=folder/('Skyline' if skyline else 'Grove' if grove else 'Lots' if lots else 'Homes' if homes else 'Finish')
     target.mkdir(exist_ok=True)
     scene.camera=bpy.data.objects['Estate']
     scene.render.filepath=str(target/'Estate.png')
-    bpy.ops.wm.save_as_mainfile(filepath=str(target/'Ofuna-Finish.blend'))
+    bpy.ops.wm.save_as_mainfile(filepath=str(target/('Ofuna-Skyline.blend' if skyline else 'Ofuna-Grove.blend' if grove else 'Ofuna-Lots.blend' if lots else 'Ofuna-Homes.blend' if homes else 'Ofuna-Finish.blend')))
 elif match_review:
     scene.camera=bpy.data.objects['YokosukaApproach']
     scene.cycles.samples=12

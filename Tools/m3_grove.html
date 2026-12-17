@@ -1,0 +1,29 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>沿線植生｜樹形の比較</title>
+<style>
+body{background:#121f26;color:#edf5f3;max-width:1024px;margin:4vh auto;padding:0 3%;font:16px/1.7 system-ui}b{color:#8de0d2;letter-spacing:.1em}h1{font-size:clamp(20px,4vw,30px);margin:.4em 0}nav{display:flex;gap:.5em;flex-wrap:wrap}button{background:#273940;color:inherit;border:0;padding:7px 14px;border-radius:5px;font:inherit}button[aria-pressed=true]{background:#8de0d2;color:#122021}figure{margin:18px 0;position:relative;aspect-ratio:16/9}img{position:absolute;width:100%}i{position:absolute;border-left:2px solid white;height:100%}input{width:100%;accent-color:#8de0d2}footer{display:flex;justify-content:space-between}p,small{color:#bacdd5}
+</style>
+<b>M3.2.2–J　/　大船 → 戸塚</b><h1>樹木と草地の群生</h1>
+<nav></nav><figure><img alt="J版"><img alt="I版"><i></i></figure>
+<input aria-label="補正前の表示割合" type="range" value="45"><footer><span>左　I 版</span><span>右　J 版</span></footer>
+<p></p><small>左端でJ版、右端でI版の全景を表示します。Blender Cycles　1024 × 576　各6サンプル</small><p>植生区画 672 か所　低木 836 本　高木 160 本　<a style="color:#8de0d2" href="plants.csv">樹形・座標・高さ CSV</a></p>
+<script>
+const [after,before]=document.images, slider=document.querySelector('input')
+for(const [id,name,note] of [
+ ['Copse','枝葉の近景','幹の分岐、葉先の透け方、株元の草と影を比較できます。'],
+ ['Town','草地','住宅地の手前に広がる草地で、木の高さと群生の間隔を確認できます。'],
+ ['Estate','住宅地','住宅と道路の位置を固定して、植生の変化を比較できます。'],
+ ['YokosukaWest','横須賀線','線路沿いの視点から、沿線の見通しと植生の重なりを確認できます。'],
+ ['Tokaido','東海道線','線路と周囲の設備の見え方を比較できます。']]){
+ const button=document.createElement('button')
+ button.textContent=name
+ document.querySelector('nav').append(button)
+ button.onclick=()=>{
+  document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===button))
+  after.src=id+'.png';before.src='before/'+id+'.png'
+  document.querySelector('p').textContent=note
+ }
+}
+slider.oninput=()=>{before.style.clipPath='inset(0 '+(100-slider.value)+'% 0 0)';document.querySelector('i').style.left=slider.value+'%'}
+document.querySelector('button').click();slider.oninput()
+</script></html>

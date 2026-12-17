@@ -15,7 +15,9 @@ private struct OfunaPack {
     func visible(_ meters: Float, shadows: Bool) -> Range<Int> {
         let i = max(0,min(57,Int(meters/100)))
         let base = shadows ? 0 : 59
-        return starts[base+max(0,i-4)]..<starts[base+min(58,i+8)]
+        // Distant terrain lives in the non-casting stream. Keep shadow draws local.
+        let ahead = shadows ? 8 : 11
+        return starts[base+max(0,i-4)]..<starts[base+min(58,i+ahead)]
     }
 
     init(gpu: any MTLDevice) throws {

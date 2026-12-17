@@ -1,0 +1,30 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>遠景｜大船から戸塚</title>
+<style>
+body{background:#121f26;color:#edf5f3;max-width:1024px;margin:4vh auto;padding:0 3%;font:16px/1.7 system-ui}b{color:#8de0d2;letter-spacing:.1em}h1{font-size:clamp(20px,4vw,30px);margin:.4em 0}nav{display:flex;gap:.5em;flex-wrap:wrap}button{background:#273940;color:inherit;border:0;padding:7px 14px;border-radius:5px;font:inherit}button[aria-pressed=true]{background:#8de0d2;color:#122021}figure{margin:18px 0;position:relative;aspect-ratio:16/9}img{position:absolute;width:100%}i{position:absolute;border-left:2px solid white;height:100%}input{width:100%;accent-color:#8de0d2}footer{display:flex;justify-content:space-between}p,small{color:#bacdd5}
+</style>
+<b>M3.2.2–K　/　大船 → 戸塚</b><h1>丘陵・森林・都市のスカイライン</h1>
+<nav></nav><figure><img alt="K版"><img alt="J版"><i></i></figure>
+<input aria-label="補正前の表示割合" type="range" value="45"><footer><span>左　J 版</span><span>右　K 版</span></footer>
+<p></p><small>左端でK版、右端でJ版の全景を表示します。Blender Cycles　1024 × 576　各6サンプル</small><p>地理院標高データと建物輪郭を使用。階数・森林の分布は推定です。 <a style="color:#8de0d2" href="skyline.csv">遠景の配置一覧 CSV</a></p>
+<script>
+const [after,before]=document.images, slider=document.querySelector('input')
+for(const [id,name,note] of [
+ ['Valley','西側の丘陵','住宅地から奥の斜面へ、建物と樹冠が重なる様子を確認できます。'],
+ ['Town','住宅地','手前の草地を残したまま、集合住宅の間から見える街並みを補いました。'],
+ ['Estate','俯瞰','幹線道路と住宅地の奥にある市街地を比較できます。'],
+ ['EastHill','東側の稜線','手前の建物の屋根越しに見える木々と遠景の比較です。'],
+ ['YokosukaWest','横須賀線','線路左側の開けた部分から見える街並みを比較できます。'],
+ ['Tokaido','東海道線','手前の市街地に遮られるため、この視点での変化は小さくなります。']]){
+ const button=document.createElement('button')
+ button.textContent=name
+ document.querySelector('nav').append(button)
+ button.onclick=()=>{
+  document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===button))
+  after.src=id+'.png';before.src='before/'+id+'.png'
+  document.querySelector('p').textContent=note
+ }
+}
+slider.oninput=()=>{before.style.clipPath='inset(0 '+(100-slider.value)+'% 0 0)';document.querySelector('i').style.left=slider.value+'%'}
+document.querySelector('button').click();slider.oninput()
+</script></html>

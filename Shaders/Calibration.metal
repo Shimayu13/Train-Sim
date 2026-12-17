@@ -60,7 +60,29 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
     float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
     if(surface==23 || surface==24)
         uv=float2(bits&4095u,(bits>>12)&4095u)/256.f;
-    return {float4((front-mapping.zw*p.z)/mapping.xy,1.0002*p.z-.10,p.z),
+    // Reuse the free UV channel for track-local metres. Every range starts at
+    // a triangle boundary, even where the two halves of a quad are split.
+    if(surface==10 || surface==17 || surface==11) {
+        uint paintCode=bits&0xffffffu;
+        uint corner=id%3u, base=id-corner;
+        uv.x=4.f;
+        bool bed=surface==10 && paintCode==0x867970u;
+        bool tie=surface==17 && (paintCode==0x9d978eu || paintCode==0xa59e93u ||
+            paintCode==0x99938au || paintCode==0xada69au);
+        if(bed || tie) {
+            uint start=base+(tie ? 1u : 0u);
+            float2 a=float3(points[start].position).xz;
+            float2 b=float3(points[start+1].position).xz;
+            bool first=bed ? abs(distance(a,b)-2.46f)<.01f : distance(a,b)<1.f;
+            uv.x=(corner==1u || (corner==2u && first) ? 1.f : -1.f)*(bed ? 1.23f : 1.12f);
+        } else if(surface==11 && (paintCode==0x99958bu || paintCode==0x929088u ||
+                  paintCode==0x8d8b83u || paintCode==0x76756fu)) {
+            float a=points[base].position.y, b=points[base+1].position.y, c=points[base+2].position.y;
+            float low=min(a,min(b,c));
+            if(max(a,max(b,c))-low>.4f) uv.x=v.position.y-low;
+        }
+    }
+    return {float4((front-mapping.zw*p.z)/mapping.xy,1.00009*p.z-.10,p.z),
             float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface,world-float3(pose.x,camera.y+profile.x,pose.y)};
 }
 
@@ -76,9 +98,11 @@ Daylight daylight(float4 sun) {
     float direct = smoothstep(0.,.14,sun.z)*(1-cover);
     float3 tint = mix(float3(1,.97,.88),float3(1,.48,.19),warm);
     float3 ambient = mix(float3(.012,.023,.062),float3(.74,.84,1),day);
+    ambient *= mix(float3(1),float3(.87,.94,1.02),direct);
     ambient *= mix(1.0, .69, cover)*(sun.w==2 ? .62 : 1);
     float3 horizon = mix(float3(.055,.08,.16),float3(.81,.88,.95),day);
     horizon = mix(horizon,float3(.98,.55,.29),warm*direct*.79);
+    horizon=mix(horizon,float3(.73,.855,.95),direct*(1.f-warm)*.78f);
     if(sun.w==2) horizon*=.64;
     return {day,direct,haze,ambient,tint,horizon};
 }
@@ -118,7 +142,15 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     Daylight d=daylight(sun);
     // Keep the distant terrain visible beyond the foreground haze.
     bool ridge = in.kind == 30 && distance(in.color,float3(82,106,80)/255.f)<.003f;
-    float fog = smoothstep(8.f,ridge ? 630.f : 360.f,in.distance*d.haze);
+    bool backdrop = ridge || in.kind==1 || in.kind==2 || in.kind==6 || in.kind==27;
+    float fog = smoothstep(8.f,360.f,in.distance*d.haze);
+    if(backdrop) {
+        float radial=length(in.sight);
+        fog=max(smoothstep(42.f,1030.f,radial*d.haze),smoothstep(620.f,910.f,in.distance));
+    }
+    // Use a longer clear-air transition; retain visibility falloff in rain and fog.
+    if(!backdrop && sun.w==0)
+        fog=mix(fog,smoothstep(28.f,468.f,in.distance),d.direct);
     float3 face=cross(dfdx(in.world),dfdy(in.world));
     face*=rsqrt(max(dot(face,face),1.e-20f));
     if(dot(face,in.sight)>0) face=-face;
@@ -167,7 +199,11 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float4 sampleColor=spray.sample(branches,float2(in.color.r,1.f-in.color.g));
         if(sampleColor.a<.43f) discard_fragment();
         paint=sampleColor.rgb;
-        face=normalize(face+float3(0,.65,0));
+        // Broad diffuse response independent of each leaf card orientation.
+        float2 canopyUV=in.world.xz+in.world.y*float2(.57f,.28f);
+        constexpr sampler crown(filter::linear,mip_filter::linear,address::repeat);
+        float2 tilt=leaves.sample(crown,canopyUV*.39f).rg-.5f;
+        face=normalize(float3(tilt.x,.46f,tilt.y));
     } else if(in.kind==6 || in.kind==25) {
         constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
         float2 uv=in.world.xz+in.world.y*float2(.44,.82);
@@ -308,14 +344,44 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float3 cover=soil.sample(tiled,float2(uv.x+uv.y,uv.y-uv.x)/43.f).rgb;
         paint=nearSoil*(.61f+.86f*cover.g);
     }
+    // Weathering is fixed to the world, with filtered detail fading at distance.
+    if(in.distance<115.f && (in.kind==10 || in.kind==11 || in.kind==16 ||
+                              in.kind==17 || in.kind==18 || in.kind==19)) {
+        constexpr sampler wear(filter::linear,mip_filter::linear,address::repeat);
+        float fade=1.f-smoothstep(36.f,115.f,in.distance);
+        float2 xz=in.world.xz;
+        float dRail=abs(in.atlasUV.x);
+        if(in.kind==10 || in.kind==17) {
+            float oxide=1.f-smoothstep(.065f,.39f,abs(dRail-.567f));
+            float grease=smoothstep(.29f,.62f,soil.sample(wear,xz/6.2f).g);
+            float oil=grease*(1.f-smoothstep(.065f,.45f,dRail));
+            float contact=1.f-smoothstep(.11f,.18f,abs(dRail-.567f));
+            paint*=mix(float3(1),float3(.84,.68,.55),oxide*fade);
+            paint*=1.f-fade*(.43f*oil+.22f*contact);
+        } else {
+            float2 p=xz+float2(.37f,.69f)*in.world.y;
+            if(in.kind==11) p=xz*float2(.87f,1.13f)+in.world.y*float2(.051f,.084f);
+            float patch=smoothstep(.33f,.65f,concrete.sample(wear,p/1.81f).g);
+            float3 stain=in.kind==16 ? float3(.70,.54,.49) : in.kind==18 ?
+                float3(.69,.63,.56) : in.kind==19 ? float3(.93,.83,.74) : float3(.83,.80,.76);
+            paint*=mix(float3(1),stain,patch*fade);
+            if(in.kind==11) paint*=1.f-.43f*fade*(1.f-smoothstep(.04f,.69f,dRail));
+        }
+    }
     float beam=(1-smoothstep(2.,5.+in.distance*.13,abs(in.lateral-.5)))
                *(1-smoothstep(22.,92.,in.distance))*(1-smoothstep(2.,5.,in.world.y));
     float warm=1.f-smoothstep(.05f,.5f,sun.z);
     float skyWeight=.53f+.32f*face.y;
     float3 fill=d.ambient*skyWeight*(1.f-.47f*d.direct);
     fill+=d.day*float3(.16,.125,.095)*(1.f-skyWeight);
-    float3 key=d.tint*direct*(1.08f+.28f*warm)*saturate(dot(face,L));
+    float3 key=d.tint*direct*(1.21f+.24f*warm)*saturate(dot(face,L));
     float3 lit=highlight+paint*sqrt(max(fill+key,float3(0)));
+    // Pivot midtones without grading lamps, indicators or nocturnal emissions.
+    if(in.kind!=3 && in.kind!=9 && in.kind!=22) {
+        float3 x=saturate(lit);
+        float3 contrast=x*(1.f-x)*(2.f*x-1.f);
+        lit+=.34f*d.direct*contrast;
+    }
     // Soft shoulder for pale concrete and reflected sun.
     float3 over=max(lit-.8f,float3(0));
     lit=min(lit,float3(.8f))+over/(1.f+5.f*over);
@@ -337,12 +403,13 @@ fragment float4 skyFragment(SkyVertex in [[stage_in]], constant float4 &sun [[bu
     float3 toSun=relativePoint(sun.xzy,float4(0,0,pose.zw),float4(0,profile.yz,0));
     float cosSun=saturate(dot(ray,toSun));
     float elevation=saturate(dot(ray,relativePoint(float3(0,1,0),float4(0,0,pose.zw),float4(0,profile.yz,0))));
-    float3 top=mix(float3(.012,.022,.065),sun.w==0 ? float3(.18,.44,.76) : d.horizon*.76,d.day);
-    float3 sky=mix(d.horizon,top,1.f-exp(-3.6f*elevation));
+    float3 top=mix(float3(.012,.022,.065),sun.w==0 ? float3(.105,.395,.765) : d.horizon*.76,d.day);
+    float3 sky=mix(d.horizon,top,1.f-exp(-(sun.w==0 ? 4.85f : 3.6f)*elevation));
     float angle=length(ray-toSun);
     float edge=max(.0003f,fwidth(angle));
     float disc=1.f-smoothstep(.00465f-edge,.00465f+edge,angle);
-    sky+=d.direct*d.tint*(.17f*pow(cosSun,9.f)+.44f*exp(-angle*16.f)+disc*3.f);
+    float halo=.085f*exp(-angle*4.f)+.40f*exp(-angle*16.f);
+    sky+=d.direct*d.tint*(.15f*pow(cosSun,9.f)+halo+disc*3.f);
     return float4(sky,1);
 }
 

@@ -348,25 +348,8 @@ for i,face in enumerate(roofs):
         counts['ac']+=1
         break
 
-# Keep original triangle order inside every 100 m range.
-table=np.frombuffer(data,'<u4',118,len(data)-472).reshape(2,59)
-parts=[]
-bounds=[]
-total=0
-for original,extra in zip(table,streams[::-1]):
-    added=np.frombuffer(extra,'<u4').reshape(-1,3,4)
-    north=added.view('<f4')[:,:,2].mean(axis=1)
-    bins=np.clip((np.interp(north,route[:,1],np.arange(n)-50)//100).astype(int),0,57)
-    bounds.append(total)
-    for i,(a,b) in enumerate(zip(original,original[1:])):
-        parts.extend((data[start+16*int(a):start+16*int(b)],added[bins==i].tobytes()))
-        total+=sum(map(len,parts[-2:]))//16
-        bounds.append(total)
-with (out/'Ofuna.m3pack').open('wb') as f:
-    f.write(struct.pack('<4sIII',magic,n,bounds[58],total-bounds[58]))
-    f.write(data[16:start])
-    for item in parts:f.write(item)
-    f.write(np.array(bounds,dtype='<u4').tobytes())
+from m3_bins import append_bins
+append_bins(data,route,streams,out)
 cars=np.frombuffer(streams[1],'<u4').reshape(-1,4)
 cars=cars[cars[:,3]>>24==31].view('<f4').reshape(-1,30,4)[:,:,:3].mean(axis=1)
 np.savetxt(out/'parked.txt',cars,fmt='%.2f')
