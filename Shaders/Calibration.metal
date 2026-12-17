@@ -58,6 +58,8 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
     uint surface=(bits>>31)!=0 ? 4u+((bits>>30)&1u) : uint(v.tint.w);
     if(surface>=32) surface=0;
     float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
+    if(surface==23 || surface==24)
+        uv=float2(bits&4095u,(bits>>12)&4095u)/256.f;
     return {float4((front-mapping.zw*p.z)/mapping.xy,1.0002*p.z-.10,p.z),
             float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface,world-float3(pose.x,camera.y+profile.x,pose.y)};
 }
@@ -109,6 +111,9 @@ float corridorLight(float3 p,float3 n,float3 L,float4 center,depth2d<float> map)
     return mix(.25f*value,1.f,fade);
 }
 fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], texture2d<float> balconyTile [[texture(6)]], texture2d<float> concrete [[texture(7)]],
+        texture2d<float> houses [[texture(9)]], texture2d<float> city [[texture(10)]],
+        texture2d<float> soil [[texture(11)]], texture2d<float> leaves [[texture(12)]],
+        texture2d<float> spray [[texture(13)]],
         depth2d<float> corridor [[texture(8)]], constant float4 &center [[buffer(3)]], constant float4 &sun [[buffer(0)]]) {
     Daylight d=daylight(sun);
     float fog = smoothstep(8.0,360.0,in.distance*d.haze);
@@ -119,6 +124,7 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     float direct=d.direct;
     if(direct>.001f) direct*=corridorLight(in.world,face,L,center,corridor);
     float3 paint=in.color;
+    float3 highlight=0;
     float3 emission=0;
     if(in.kind==8) {
         return float4(mix(paint*1.35,d.horizon,fog*.85),1);
@@ -141,10 +147,37 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
             paint=mix(paint,env,.22+.17*edge);
             paint+=direct*.36*pow(spec,24.f);
         }
-    } else if(in.kind==6) {
-        float3 leaf=floor(in.world*11.);
-        float noise=fract(sin(dot(leaf,float3(4.65,12.11,5.37)))*5361.41);
-        paint*=.69+noise*.64;
+    } else if(in.kind==28) {
+        constexpr sampler branches(filter::linear,mip_filter::linear,address::clamp_to_edge);
+        float4 sampleColor=spray.sample(branches,float2(in.color.r,1.f-in.color.g));
+        if(sampleColor.a<.43f) discard_fragment();
+        paint=sampleColor.rgb;
+        face=normalize(face+float3(0,.65,0));
+    } else if(in.kind==6 || in.kind==25) {
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
+        float2 uv=in.world.xz+in.world.y*float2(.44,.82);
+        float3 leaf=leaves.sample(tiled,uv/2.5f).rgb;
+        paint*=.37f+leaf*1.04f;
+        face=normalize(face+float3(0,.35,0));
+    } else if(in.kind==23 || in.kind==24) {
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
+        float2 uv=float2(in.atlasUV.x,1.f-in.atlasUV.y);
+        paint=(in.kind==23 ? houses.sample(tiled,uv) : city.sample(tiled,uv)).rgb;
+        float glass=smoothstep(.018f,.075f,paint.b-paint.r);
+        float fresnel=pow(1.f-saturate(dot(-normalize(in.sight),face)),4.f);
+        paint=mix(paint,d.horizon,glass*(.08f+.25f*fresnel));
+        float2 room=floor(in.atlasUV*float2(8,4));
+        float light=fract(sin(dot(room,float2(8.21,72.4)))*641.3);
+        emission=glass*smoothstep(.65f,.7f,light)*float3(.77,.62,.38);
+    } else if(in.kind==26) {
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
+        float ripples=soil.sample(tiled,in.world.xz*float2(.16,.84)).g-.42f;
+        float3 r=reflect(normalize(in.sight),normalize(face+float3(.08,0,.32)*ripples));
+        paint=mix(paint,d.horizon,.18f+.35f*pow(1.f-saturate(r.y),4.f));
+        highlight=d.tint*direct*pow(saturate(dot(r,L)),90.f)*.42f;
+    } else if(in.kind==27) {
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
+        paint*=.77f+.4f*concrete.sample(tiled,in.world.xz/4.f).g;
     } else if(in.kind==7) {
         constexpr sampler tiled(filter::linear,mip_filter::linear,address::mirrored_repeat);
         float3 normal=cross(dfdx(in.world),dfdy(in.world));
@@ -164,15 +197,53 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
                   float2(normal.x>normal.z ? in.world.z : in.world.x,in.world.y);
         float grit=concrete.sample(tiled,uv/3.8).g;
         paint*=.55+.94*grit;
-    } else if(in.kind==10) {
-        float2 p=in.world.xz*21.;
-        float fade=1.-smoothstep(.35,1.6,max(length(dfdx(p)),length(dfdy(p))));
-        float2 q=floor(p+0.32*sin(p.yx*2.37));
-        float3 r=fract(q.xyx*float3(.1031,.103,.0973));
-        r+=dot(r,r.yzx+33.33);
-        float grain=fract((r.x+r.y)*r.z);
-        float ridge=length(p-q-.5);
-        paint*=.82+fade*(.72*(grain-.5)+.35*(.43-ridge));
+    } else if(in.kind==10 || (in.kind>=15 && in.kind<=18)) {
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
+        float2 uv=in.world.xz+float2(.4,.7)*in.world.y;
+        float grit=concrete.sample(tiled,uv/1.25).g;
+        if(in.kind==15) {
+            float3 ray=normalize(in.sight);
+            float3 r=reflect(ray,face);
+            float grazing=pow(1.f-saturate(dot(-ray,face)),4.f);
+            float3 sky=mix(d.horizon,d.ambient,smoothstep(0.f,.6f,r.y));
+            paint*=.64f+.12f*grit;
+            highlight=sky*(.13f+.28f*grazing)
+                     +d.tint*direct*pow(saturate(dot(r,L)),84.f)*1.25f;
+        } else if(in.kind==10) {
+            float2 p=in.world.xz*21.f;
+            float fade=1.f-smoothstep(.32f,1.45f,max(length(dfdx(p)),length(dfdy(p))));
+            paint*=.55f+.54f*grit;
+            if(fade>0) {
+                // Two nearest seeds give a dark joint and a sloping facet per stone.
+                float first=10, second=10, tone=0;
+                float2 slope=0;
+                for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++) {
+                    float2 cell=floor(p)+float2(i,j);
+                    float3 h=fract(cell.xyx*float3(.1031,.103,.0973));
+                    h+=dot(h,h.yzx+33.33);
+                    h=fract((h.xxy+h.yzz)*h.zyx);
+                    float2 delta=fract(p)-float2(i,j)-.14f-.72f*h.xy;
+                    float dist=dot(delta,delta);
+                    if(dist<first) {
+                        second=first; first=dist; tone=h.z; slope=delta;
+                    } else second=min(second,dist);
+                }
+                float joint=smoothstep(0.f,.15f,second-first);
+                paint*=mix(1.f,(.58f+.52f*joint)*(.69f+.66f*tone),fade);
+                face=normalize(face+fade*float3(slope.x,0,slope.y)*.86f);
+            }
+        } else {
+            paint*=1.f+(grit-.5f)*(in.kind==16 ? .83f : .51f);
+        }
+    } else if(in.kind>=19 && in.kind<=22) {
+        // Keep distant cables matte. Give porcelain and dark lenses a sky reflection.
+        float3 ray=normalize(in.sight);
+        float3 r=reflect(ray,face);
+        float grazing=pow(1.f-saturate(dot(-ray,face)),4.f);
+        float sheen=in.kind==21 ? .015f : in.kind==19 ? .09f : .16f;
+        float3 sky=mix(d.horizon,d.ambient,smoothstep(.0f,.65f,r.y));
+        highlight=sheen*(.18f+grazing)*sky*smoothstep(-.2f,.4f,r.y);
+        highlight+=d.tint*direct*sheen*pow(saturate(dot(r,L)),in.kind==19 ? 24.f : 72.f);
     } else if(in.kind>=4) {
         constexpr sampler photo(filter::linear,mip_filter::linear,address::clamp_to_edge);
         paint=(in.kind==4 ? east.sample(photo,in.atlasUV) : west.sample(photo,in.atlasUV)).rgb;
@@ -204,9 +275,11 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     } else if(in.kind==3) {
         emission=float3(1,.98,.87);
     } else if(in.kind==2) {
-        float2 cell=floor(in.world.xz*14);
-        float noise=fract(sin(dot(cell,float2(12.73,53.61)))*4331.22);
-        paint*=1+(noise-.5)*.54*(1-smoothstep(8.,38.,in.distance));
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
+        float2 uv=in.world.xz;
+        float3 nearSoil=soil.sample(tiled,uv/8.f).rgb;
+        float3 cover=soil.sample(tiled,float2(uv.x+uv.y,uv.y-uv.x)/43.f).rgb;
+        paint=nearSoil*(.61f+.86f*cover.g);
     }
     float beam=(1-smoothstep(2.,5.+in.distance*.13,abs(in.lateral-.5)))
                *(1-smoothstep(22.,92.,in.distance))*(1-smoothstep(2.,5.,in.world.y));
@@ -215,7 +288,7 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     float3 fill=d.ambient*skyWeight*(1.f-.47f*d.direct);
     fill+=d.day*float3(.16,.125,.095)*(1.f-skyWeight);
     float3 key=d.tint*direct*(1.08f+.28f*warm)*saturate(dot(face,L));
-    float3 lit=paint*sqrt(max(fill+key,float3(0)));
+    float3 lit=highlight+paint*sqrt(max(fill+key,float3(0)));
     // Soft shoulder for pale concrete and reflected sun.
     float3 over=max(lit-.8f,float3(0));
     lit=min(lit,float3(.8f))+over/(1.f+5.f*over);

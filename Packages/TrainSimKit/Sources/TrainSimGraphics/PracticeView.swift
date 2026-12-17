@@ -56,7 +56,8 @@ private struct OfunaPack {
         branch = try BranchPath(data:Data(contentsOf:file))
         traffic = try RouteTraffic(gpu:gpu, main:points, heights:profiles, branch:branch)
         let loader = MTKTextureLoader(device:gpu)
-        photos = try ["14204-data47", "14204-data48", "OfunaBalcony", "StationConcrete"].map { tile in
+        photos = try ["14204-data47", "14204-data48", "OfunaBalcony", "StationConcrete",
+                      "HouseBays", "CityBays", "VergeSoil", "CrownLeaves", "LeafSpray"].map { tile in
             guard let file = Bundle.module.url(forResource:tile,withExtension:"png")
                 else { throw CocoaError(.fileNoSuchFile) }
             return try loader.newTexture(URL:file,options:[.SRGB:false,.generateMipmaps:true])
@@ -377,6 +378,10 @@ public final class PracticeView: MTKView {
         encoder.setFragmentTexture(route.photos[1],index:5)
         encoder.setFragmentTexture(route.photos[2],index:6)
         encoder.setFragmentTexture(route.photos[3],index:7)
+        // Slot 8 is reserved for the directional shadow map.
+        for i in 4..<route.photos.count {
+            encoder.setFragmentTexture(route.photos[i],index:i+5)
+        }
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(route.mesh,offset:0,index:1)
         encoder.setVertexBytes(&crowd,length:8,index:6)

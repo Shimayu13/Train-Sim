@@ -73,5 +73,5 @@ class Land:
                 for i,(a,b) in enumerate(zip(prev,prev[1:])):
                     color={89:0x595b5b,90:0xf2eee2,91:0x595b5b,92:0xb2ada3,93:0x686e62,
                            94:0x294748,95:0x656d61,96:0x9b9c90}.get(i,0x78815f)
-                    draw(a,b,row[i+1],row[i],color,0 if 89<=i<=96 else 2)
+                    draw(a,b,row[i+1],row[i],color,26 if i==94 else 11 if i in (92,96) else 0 if 89<=i<=96 else 2)
             prev=row

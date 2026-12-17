@@ -5,8 +5,15 @@ import bpy
 import numpy as np
 sys.path.insert(0,str(Path(__file__).parent))
 from m3_rail import read
+from m3_landscape import wall_uv,verge
 folder=Path('Local/M3')
 out=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources/Ofuna.m3pack')
+if '--track-only' in sys.argv or '--overhead-only' in sys.argv:
+    out=folder/('Overhead' if '--overhead-only' in sys.argv else 'Track')/'Ofuna.m3pack'
+    out.parent.mkdir(exist_ok=True)
+if '--landscape-only' in sys.argv:
+    out=folder/'Landscape'/'Ofuna.m3pack'
+    out.parent.mkdir(exist_ok=True)
 dll=ct.CDLL(str(next(Path(bpy.utils.resource_path("LOCAL")).rglob('libextern_draco.dylib'))))
 P,U,S=ct.c_void_p,ct.c_uint32,ct.c_size_t
 for k,ret,args in [('Create',P,[]),('Release',None,[P]),('Decode',ct.c_bool,[P,P,S]),('GetVertexCount',U,[P]),('GetIndexCount',U,[P]),('ReadIndices',ct.c_bool,[P,S]),('CopyIndices',None,[P,P]),('ReadAttribute',ct.c_bool,[P,U,S,ct.c_char_p]),('CopyAttribute',None,[P,U,P])]:
@@ -206,11 +213,28 @@ for f in sorted((folder/'north').glob('*.b3dm'))+sorted(folder.glob('14115-*.b3d
         tris=xyz[selected]
         normals=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])
         normals/=np.maximum(.00001,np.linalg.norm(normals,axis=1))[:,None]
-        for tri,n,building in zip(tris,normals,ids[selected[:,0]]):
-            roof=abs(n[2])>.7
-            palette=[0xd9d3c8,0xc5c6c2,0xdadad6,0xb4a491,0xa6aeb3]
-            rgb=0x697684 if roof else palette[int(building)%5]
-            emit(casters,tri[:,[0,2,1]],shade(rgb,.82+.17*n[0]+.10*n[1]),0 if roof else (7 if building in blocks else 1))
+        heights=np.zeros_like(base)
+        np.maximum.at(heights,ids,xyz[:,2]-floor[ids])
+        building_ids=ids[selected[:,0]]
+        tiles,styles=wall_uv(tris,normals,building_ids,floor,heights)
+        # Narrow paved strips follow the lower edges of nearby building walls.
+        for tri,n,building,tile,style in zip(tris,normals,building_ids,tiles,styles):
+            coords=tri[:,[0,2,1]]
+            if abs(n[2])>.7:
+                rgb=(0x646469,0x655448,0x536374,0x7b7871)[int(building)%4]
+                emit(casters,coords,shade(rgb,.92+.06*n[0]),27)
+                continue
+            if building in blocks:
+                emit(casters,coords,0xcecac4,7)
+            else:
+                for (x,y,z),uvcode in zip(coords,tile):
+                    casters.extend(vertex.pack(x,y,z,int(uvcode)|(int(style)<<24)))
+            if min(abs(lo[building]),abs(hi[building]))<95:
+                edge=coords[abs(coords[:,1]-floor[building])<.045]
+                if len(edge)==2:
+                    a,b=edge+[0,.028,0]
+                    offset=np.array([n[0],0,n[1]])*1.35
+                    emit(ground,[a-offset,b-offset,b+offset,a-offset,b+offset,a+offset],0x99968d,11)
 tangent=np.gradient(line,axis=0)
 tangent/=np.linalg.norm(tangent,axis=1)[:,None]
 assert np.isfinite(tangent).all()
@@ -242,13 +266,13 @@ land.draw(lambda *args:quad(ground,*args))
 for z in range(5400,6100,100):
     quad(ground,(-900,-.45,z),(1200,-.45,z),(1200,-.45,z+100),(-900,-.45,z+100),0x797f60,2)
 for x in range(-120,120,4):
-    quad(ground,bank(x,-14,-4),bank(x+4,-14,-4),bank(x+4,14,-4),bank(x,14,-4),0x284542)
+    quad(ground,bank(x,-14,-4),bank(x+4,-14,-4),bank(x+4,14,-4),bank(x,14,-4),0x355255,26)
     for sign in (-1,1):
         def rim(a):
             return (bank(a,sign*21,0)[0],-.45,5000+sign*400)
         quad(ground,rim(x),rim(x+4),bank(x+4,sign*21,-.45),bank(x,sign*21,-.45),0x797f60,2)
         quad(ground,bank(x,sign*21,-.45),bank(x+4,sign*21,-.45),
-             bank(x+4,sign*14,-4),bank(x,sign*14,-4),0x60754a)
+             bank(x+4,sign*14,-4),bank(x,sign*14,-4),0x60754a,2)
 for x,border in [(-120,-900),(120,1200)]:
     for sign in (-1,1):
         a=(bank(x,sign*21,0)[0],-.45,5000+sign*400)
@@ -297,6 +321,13 @@ def branch(t):
 def feeder(t):
     return outer(t)+(connector(t)-outer(t))*ease(t,322,378)
 
+from m3_track import Track
+track=Track(point,lambda a,b,c,d,color,kind:quad(ground,a,b,c,d,color,kind))
+def bed_path(road):
+    def section(t):
+        return lateral(road,t),elevation(road,t),sample(profile[:,2],t) if road==0 else 0.
+    return section
+
 for s in range(-40,5680,4):
     # Continuous weathered ballast across the formation below individual beds.
     def shoulder(t):
@@ -304,7 +335,7 @@ for s in range(-40,5680,4):
     l,r=shoulder(s)
     l2,r2=shoulder(s+4)
     quad(ground,point(l,-.32,s),point(r,-.32,s),point(r2,-.32,s+4),
-         point(l2,-.32,s+4),0x796958 if s<680 else 0x817766,2)
+         point(l2,-.32,s+4),0x796958 if s<680 else 0x817766,10)
     # Close the raised formation to the surrounding flat terrain.
     for edge,edge2,dx in [(l,l2,-1.6),(r,r2,1.6)]:
         toe=list(point(edge+dx,0,s))
@@ -326,71 +357,43 @@ for s in range(-40,5680,4):
             h=elevation(x,s)
             if s%24==0 and h>1.4 and not 1880<s<2050:
                 beam(lateral(x,s),(h-1.6)/2,s,1.7,h-.8,s+1.5,0x92928b)
-        tone=(0x847164,0x907b6a,0x827369,0x8b7565)[(s//24+int(x*7))%4]
-        along(x,-.295,s,3.48,.29,s+4,tone,kind=10)
-        if x==0:
-            for dx in (-.54,.54):
-                along(x,-.153,s,.37,.01,s+4,0x695245,dx,kind=10)
-        for side in (-.567,.567):
-            for t in (s,s+2):
-                along(x,-.085,t,.112,.122,t+2,0x80593b,side)
-                along(x,-.013,t,.067,.035,t+2,0xe2e2db,side)
+        path=bed_path(x)
+        track.bed(path,s,s+4)
+        for t in (s,s+2):
+            track.rails(path,t,t+2)
     for y,w,h,color in [(.26,.13,1.41,0x9b9e9b),(1,.18,.08,0xdddcd7)]:
         beam(boundary(s)-3.1,y,s,w,h,s+4,color,ex=boundary(s+4)-3.1)
         along(active(s)[-1],y,s,w,h,s+4,color,3.1)
 for s in np.arange(-38,5678,.625):
     for road in active(s):
-        x=lateral(road,s)
-        def sleeper(dx,t):
-            bank=sample(profile[:,2],t) if road==0 else 0
-            return point(lateral(road,t)+dx,elevation(road,t)-.143+dx*bank,t)
-        quad(ground,sleeper(-1.12,s),sleeper(1.12,s),sleeper(1.12,s+.22),sleeper(-1.12,s+.22),0x98887c)
-    for r in [-.567,.567]:
-        along(0,-.13,s,.26,.026,s+.21,0x52473d,r)
-def portal(left,right,s):
-    for h in [7.2,7.88]:beam((left+right)/2,h,s,right-left,.12,s+.16,0x657073)
-    for x,x2 in zip(np.linspace(left,right,37),np.linspace(left,right,37)[1:]):
-        a,b=(7.2,7.88) if round((x-left)*36/(right-left))%2 else (7.88,7.2)
-        for z in (s,s+.12):
-            quad(casters,point(x,a-.05,z),point(x2,b-.05,z),
-                 point(x2,b+.05,z),point(x,a+.05,z),0x717a7c)
+        track.sleeper(bed_path(road),s)
 from m3_catenary import supports,limit,contact
-def suspension(r,s,side,top):
-    # Insulator string, contact arm and inclined brace.
-    along(r,(6.3+top)/2,s,.07,top-6.3,s+.1,0x444645)
-    if top>6.6:
-        for j in range(4):along(r,top-.23+.055*j,s-.02,.17,.03,s+.13,0xe1ddd1)
-    along(r,6.3,s,.75,.05,s+.08,0x65676a,-side*.34)
-    along(r,5.92,s,.055,.8,s+.08,0x474e52,-side*.68)
-    along(r,5.53,s,.89,.05,s+.08,0x65676a,-side*.28)
-    along(r,5.44,s,.04,.17,s+.08,0x494b4b,side*.14)
-    for t in (s,s+.06):
-        quad(casters,point(lateral(r,t)-side*.68,5.55+elevation(r,t),t),
-             point(lateral(r,t)-side*.68,5.64+elevation(r,t),t),
-             point(lateral(r,t),6.36+elevation(r,t),t),
-             point(lateral(r,t),6.27+elevation(r,t),t),0x777e7d)
+from m3_overhead import Overhead, STEEL, COPPER
+overhead=Overhead(point,lambda *args:quad(casters,*args),beam,columns)
+def joint(r,s,index):
+    return lateral(r,s)+contact(index,r,s),5.36+elevation(r,s),s
 
 def wire_span(r,s,b,index):
     # Interpolate both cables in world space. Hangers share their endpoints.
-    start=point(lateral(r,s)+contact(index,r,s),5.36+elevation(r,s),s)
-    end=point(lateral(r,b)+contact(index+1,r,b),5.36+elevation(r,b),b)
+    start=point(*joint(r,s,index))
+    end=point(*joint(r,b,index+1))
     a=np.array(start)
     delta=np.array(end)-a
     def cable(p,q,w):
         x=np.array([w,0.,0.])
         y=np.array([0.,w,0.])
-        quad(casters,p-x,p+x,q+x,q-x,0x343739)
-        quad(casters,p-y,p+y,q+y,q-y,0x343739)
-    cable(a,a+delta,.016)
+        quad(casters,p-x,p+x,q+x,q-x,0x393530,COPPER)
+        quad(casters,p-y,p+y,q+y,q-y,0x393530,COPPER)
+    cable(a,a+delta,.011)
     prev=a+[0,.94,0]
     steps=max(2,math.ceil((b-s)/5))
     for j in range(1,steps+1):
         u=j/steps
         p=a+u*delta
         q=p+[0,.94-4*u*(1-u)*.32*((b-s)/40)**2,0]
-        cable(prev,q,.016)
+        cable(prev,q,.010)
         if j<steps:
-            quad(casters,p-[.012,0,0],p+[.012,0,0],q+[.012,0,0],q-[.012,0,0],0x484842)
+            quad(casters,p-[.006,0,0],p+[.006,0,0],q+[.006,0,0],q-[.006,0,0],0x484842,STEEL)
         prev=q
 
 poles=supports(line,offsets,profile,lift)
@@ -400,24 +403,23 @@ for index,(s,b) in enumerate(zip(poles,poles[1:])):
     under_station=5190<=s<=5248
     if not under_station:
         for x in [left,right]:
-            beam(x,3.65,s,.24,8.2,s+.24,0x777e7d)
-            beam(x,.05,s-.09,.44,1,s+.34,0xb0afaa)
+            overhead.mast(x,s)
         # Leave a gap above climbing decks until the soffit clears the truss.
         if 480<=s<=850 or (1410<=s<2480 and elevation(up,s)<9.4):
             cx=branch(s) if s<900 else lateral(up,s)
             for x in (cx-2.35,cx+2.35):
-                beam(x,3.65,s,.16,8.2,s+.16,0x777e7d)
+                overhead.mast(x,s,r=.094)
             for l,r in ((left,cx-2.35),(cx+2.35,right)):
-                beam((l+r)/2,7.4,s,r-l,.4,s+.16,0x657073)
+                overhead.portal(l,r,s)
         else:
-            portal(left,right,s)
+            overhead.portal(left,right,s)
     if 1410<=s<2480:
-        along(up,3.25,s,.16,6.5,s+.18,0x828987,-1.9)
+        overhead.mast(lateral(up,s)-1.9,s,elevation(up,s),6.7,.11)
         along(up,6.38,s,2.2,.14,s+.18,0x777e7d,-.95)
     for r in active(s):
         if r==yard:continue
         top=6.38 if r==up and 1410<=s<2480 else (7.4 if under_station else 7.2)
-        suspension(r,s,1 if index%2 else -1,top)
+        overhead.suspension(*joint(r,s,index),1 if index%2 else -1,top+elevation(r,s))
         wire_span(r,s,min(b,limit(r)),index)
 
 # PLATEAU data58 batches 387, 373, 17, 440. Open-sided roof replacements.
@@ -506,17 +508,13 @@ for i in range(5):
 def link(path,start,end,parent,wired=True):
     for z in range(start,end,2):
         a,b=path(z),path(z+2)
+        section=lambda t:(path(t),0.,0.)
         if abs(a-parent(z))>2:
-            beam(a,-.30,z,3.4,.28,z+2,0x917564,ex=b,kind=2)
-        for side in (-.567,.567):
-            beam(a+side,-.085,z,.1,.12,z+2,0x89563d,ex=b+side)
-            beam(a+side,-.013,z,.065,.035,z+2,0xd9d7cd,ex=b+side)
+            track.bed(section,z,z+2)
+        track.rails(section,z,z+2)
         if abs(a-parent(z))>1:
             for j in range(3):
-                t=z+j*2/3
-                x=path(t)
-                quad(ground,point(x-1.12,-.14,t),point(x+1.12,-.14,t),
-                     point(x+1.12,-.14,t+.22),point(x-1.12,-.14,t+.22),0xa9a59b)
+                track.sleeper(section,z+j*2/3)
         if wired: beam(a,5.36,z,.025,.025,z+2,0x373736,ex=b)
 
 assert branch(322)==inner(322) and feeder(322)==outer(322)
@@ -533,7 +531,7 @@ def switch(path,stock,start,end):
     sign=1 if gap(frog)>0 else -1
     for z in range(frog-4,frog+4):
         for x,dx in [(stock,-.44*sign),(path,.44*sign)]:
-            beam(x(z)+dx,-.054,z,.055,.102,z+1,0x998679,ex=x(z+1)+dx)
+            beam(x(z)+dx,-.054,z,.055,.102,z+1,0x998679,ex=x(z+1)+dx,kind=16)
     blade=min(range(start,end+1),key=lambda t:abs(abs(gap(t))-.14))
     # Tapered point blade against the stock rail.
     print("SWITCH",start,end,blade,frog)
@@ -544,7 +542,7 @@ def switch(path,stock,start,end):
         b=a+toward
         side=sign*.567
         beam(stock(a)+side-sign*.009*j,-.023,a,.012+.005*j,.054,b,
-             0xb7b5ae,ex=stock(b)+side-sign*.009*(j+1))
+             0xb7b5ae,ex=stock(b)+side-sign*.009*(j+1),kind=15)
     x=stock(blade)-sign*1.46
     detail.machine(beam,x,blade,sign)
 switch(lambda t:lateral(roads[0],t),lambda t:0,84,164)
@@ -681,14 +679,18 @@ for z in range(480,1320,4):
         beam(x+dx,a+y,z,w,h,z+4,color,ex=x2+dx,ey=b+y)
     span(0,5.36,.025,.025,0x383838)
     if z%40==0:
-        beam(x-2,a+3,z,.18,6,z+.2,0x737978)
-        beam(x-1,a+5.8,z,2.3,.12,z+.15,0x737978)
+        overhead.mast(x-2,z,a,6.7,.105)
+        beam(x-1,a+6.38,z,2.3,.12,z+.15,0x737978,kind=STEEL)
+        overhead.suspension(x,a+5.36,z,1,a+6.38)
+    span(0,6.3,.02,.02,0x454240)
+    beam(x,a+5.83,z,.015,.94,z+.015,0x494c4c,kind=STEEL)
+    section=lambda t:(branch(t),level(t),0.)
     for j in range(6):
-        t=z+j*2/3
-        beam(branch(t),level(t)-.095,t,2.26,.06,t+.22,0x948a7d)
-    span(0,-.62,4.4,1.05,0x828989)
+        track.sleeper(section,z+j*2/3)
+    for t in (z,z+2):
+        track.rails(section,t,t+2)
+    span(0,-.72,4.4,1.05,0x828989)
     for side in (-1,1):
-        span(.567*side,-.032,.09,.07,0xbbaba1)
         span(2*side,.38,.18,.92,0x39799e if a>5 else 0x77797b)
     if z in (1140,1172,1204,1236,1268,1300):
         # Portal supports for the blue link over the through roads (photo 1).
@@ -710,32 +712,7 @@ for x,y,s,w,h,end in columns:
             if y-h/2<cy+4.3 and y+h/2>cy+.2 and abs(cx-x)-w/2<1.55:
                 raise ValueError(('column clearance',s,x,cx,cy))
 print('CHECK columns',len(columns))
-# Small clusters of foliage along the fence.
-rng=np.random.default_rng(235)
-for z in range(80,5000,7):
-    x=(boundary(z)-4.6 if rng.random()<.55 else lateral(active(z)[-1],z)+4.3)
-    if x<0 and 320<z<2020:continue
-    h=rng.uniform(.65,4.7)
-    beam(x,h*.27,z,.18,h*.65,z+.19,0x66513a)
-    for j in range(6):
-        a=x+rng.uniform(-1.1,1.1)
-        b=z+rng.uniform(-.8,.8)
-        r=h*rng.uniform(.25,.53)
-        center=h*rng.uniform(.56,.96)
-        ring=[point(a+r*math.cos(t),center+r*rng.uniform(-.3,.3),b+r*math.sin(t)) for t in np.arange(6)*math.pi/3]
-        # Irregular secondary leaf sprays around each crown.
-        for i in (0,2,4):
-            theta=i*math.pi/3+j
-            dx,dz=math.cos(theta),math.sin(theta)
-            tip=point(a+dx*r*.97,center+.39*r,b+dz*r*.97)
-            for sign in (-1,1):
-                emit(casters,[tip,point(a+dx*r*.52,center+.69*r,b+dz*r*.52),
-                    point(a+(dx*.64+dz*.36*sign)*r,center-.25*r,b+(dz*.64-dx*.36*sign)*r)],
-                    (0x68804a,0x506e3b,0x435a33)[i//2],6)
-        for k in range(6):
-            col=[0x597541,0x445f36,0x647d41,0x3c633b][(k+j+z)%4]
-            emit(casters,[ring[k-1],ring[k],point(a,center+r,b)],col,6)
-            emit(casters,[ring[k-1],ring[k],point(a,center-r,b)],shade(col,.65),6)
+verge(point,beam,emit,casters,ground,shade,boundary,lambda t:lateral(active(t)[-1],t))
 
 with out.open('wb') as f:
     f.write(struct.pack('<4sIII',b'M3A4',len(line),len(casters)//16,len(ground)//16))

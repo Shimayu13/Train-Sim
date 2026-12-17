@@ -24,6 +24,22 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         for i in range(16):
             emit(casters,[point(x,y,s),pts[i-1],pts[i]],color,kind)
 
+    def lens(x,y,z,r,color,on):
+        # Recessed gasket and convex glass, with a brighter centre on lit heads.
+        def ring(radius,depth):
+            return [point(x+radius*r*math.cos(i*math.pi/10),
+                          y+radius*r*math.sin(i*math.pi/10),z-depth*r) for i in range(20)]
+        a=ring(1.25,0)
+        for size,depth,col,tag in [(1.15,.12,0x606568,19),(1,.10,0x0c1114,0),
+                                    (.74,.2,color if on else 0x233038,8 if on else 22)]:
+            b=ring(size,depth)
+            for i in range(20):
+                emit(casters,[a[i-1],a[i],b[i],a[i-1],b[i],b[i-1]],col,tag)
+            a=b
+        core={0x27ffab:0x46ffad,0xff3524:0xff5140,0xffbb28:0xffdc58}.get(color,color)
+        for i in range(20):
+            emit(casters,[a[i-1],a[i],point(x,y,z-.24*r)],core if on else 0x111b22,8 if on else 22)
+
     def housing(x,y,s,r):
         # Closed rear face and rolled edge around the backboard.
         disk(x,y,s-.13,r,0x353d40)
@@ -50,8 +66,7 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
             for dx,dy in [(0,0),(0,1),(.707,.707),(1,0)]:
                 on=(dx,dy)==axis or dx==dy==0
                 for sign in ((1,-1) if dx or dy else (1,)):
-                    disk(x+sign*.29*dx,centre+sign*.29*dy,s-.29,.069,
-                         0xfffcea if on else 0x343637,8 if on else 0)
+                    lens(x+sign*.29*dx,centre+sign*.29*dy,s-.29,.069,0xfffcea,on)
             return
         count={'three':3,'four':4,'five':5}[model]
         # Lens indices from top. Variant and colours are visual presets.
@@ -65,13 +80,16 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         for k in range(count):
             y=centre+half-k*.41
             disk(x,y,s-.28,.177,0x555854)
-            disk(x,y,s-.29,.147,0x080e11)
-            disk(x,y,s-.30,.118,color if k==lit else 0x1b2326,8 if k==lit else 0)
-            for j in range(10):
-                def rim(i,d):
-                    a=math.pi*i/10
-                    return point(x+.177*math.cos(a),y+.177*math.sin(a),s-.285-d*(.08+.18*math.sin(a)))
-                emit(casters,[rim(j,0),rim(j+1,0),rim(j+1,1),rim(j,0),rim(j+1,1),rim(j,1)],0x242825)
+            lens(x,y,s-.292,.118,color,k==lit)
+            for sign in (-1,1):
+                disk(x+.154*sign,y-.052,s-.296,.011,0x8a9291,19)
+            def rim(i,d,r):
+                a=math.pi*i/16
+                return point(x+r*math.cos(a),y+r*math.sin(a),s-.285-d*(.08+.21*math.sin(a)))
+            for j in range(16):
+                for d,r,e,t,col in [(0,.178,1,.178,0x242825),(1,.178,1,.168,0x484f52)]:
+                    a,b,c,f=rim(j,d,r),rim(j+1,d,r),rim(j+1,e,t),rim(j,e,t)
+                    emit(casters,[a,b,c,a,c,f],col)
 
     def number(x,y,s,value,h,color):
         # Raised strokes on an enamel sign, usable without fonts on the device.
@@ -135,7 +153,12 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
     def post(x,s,height):
         beam(x,.03,s-.22,.54,.76,s+.31,0x898981)
         beam(x,.47,s-.13,.32,.14,s+.19,0x595b5b)
-        beam(x,height/2+.2,s-.065,.13,height-.4,s+.065,0x818687)
+        beam(x,height/2+.2,s-.065,.13,height-.4,s+.065,0x818687,kind=19)
+        for sign in (-1,1):
+            beam(x+sign*.115,.56,s-.09,.035,.046,s+.10,0x474f53,kind=19)
+        beam(x+.081,height/2+.24,s+.027,.026,height-.48,s+.054,0x242a2a)
+        for h in (1.05,1.86,2.67,3.48,4.29):
+            beam(x+.01,h,s-.075,.18,.042,s+.075,0xa5aaa8,kind=19)
 
     for signal in signals:
         s,x=site(signal)

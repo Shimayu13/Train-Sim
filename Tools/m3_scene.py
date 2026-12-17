@@ -1,4 +1,5 @@
 """Blender 4.4: editable Ofuna scene from the same triangle stream used by Metal."""
+import sys
 import bpy
 import numpy as np
 from pathlib import Path
@@ -6,11 +7,17 @@ from mathutils import Vector
 
 folder=Path('Local/M3').resolve()
 root=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources')
-pack=(root/'Ofuna.m3pack').read_bytes()
+track_review='--track-review' in sys.argv
+landscape='--landscape-review' in sys.argv
+review=landscape or '--overhead-review' in sys.argv
+review_dir=folder/('Landscape' if landscape else 'Overhead')
+if '--baseline' in sys.argv:
+    review_dir=review_dir/'before'
+source=review_dir if review else folder/'Track' if track_review else root
+pack=(source/'Ofuna.m3pack').read_bytes()
 assert pack[:4]==b'M3A4'
 offset=16+32*int.from_bytes(pack[4:8],'little')
 values=np.frombuffer(pack[:-118*4],'<u4',offset=offset).reshape(-1,3,4)
-import sys
 sys.path.insert(0,str(Path(__file__).parent))
 from m3_traffic import snapshot
 values=np.concatenate((values,snapshot(root/'OfunaTraffic.bin',141)))
@@ -20,10 +27,11 @@ surface[(surface>=32)&(surface<128)]=0
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
 def render_preview():
+    if track_review or review: return
     if '--traffic-only' not in sys.argv or Path(scene.render.filepath).stem in ('Traffic','FreightTraffic','BridgeTraffic'):
         bpy.ops.render.render(write_still=True)
 
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete','Tactile tiles','Brushed train steel','Tinted train glazing']):
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete','Tactile tiles','Brushed train steel','Tinted train glazing','Running surface','Rail web and foot','Concrete sleepers','Rail pads','Galvanized fittings','Porcelain insulators','Overhead wires','Signal glass','Residential walls','Urban walls','Verge grasses','River surface','Roof finishes','Leaf clusters']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -39,7 +47,7 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
     mesh.materials.append(mat)
     mat.use_nodes=True
     tree=mat.node_tree
-    shader=tree.nodes.get('Principled BSDF')
+    shader=next(n for n in tree.nodes if n.type=='BSDF_PRINCIPLED')
     shader.inputs['Roughness'].default_value=.78
     if k in (13,14):
         shader.inputs['Metallic'].default_value=.72 if k==13 else .08
@@ -137,23 +145,18 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
         tree.links.new(tex.outputs[0],mix.inputs[1])
         tree.links.new(floor.outputs[0],mix.inputs[2])
         tree.links.new(mix.outputs[0],shader.inputs['Base Color'])
-    if k==10:
-        coord=tree.nodes.new('ShaderNodeTexCoord')
-        stones=tree.nodes.new('ShaderNodeTexVoronoi')
-        stones.inputs['Scale'].default_value=21
-        tree.links.new(coord.outputs['Object'],stones.inputs['Vector'])
-        bump=tree.nodes.new('ShaderNodeBump')
-        bump.inputs['Strength'].default_value=.64
-        bump.inputs['Distance'].default_value=.022
-        bump.invert=True
-        tree.links.new(stones.outputs['Distance'],bump.inputs['Height'])
-        tree.links.new(bump.outputs['Normal'],shader.inputs['Normal'])
-        mix=tree.nodes.new('ShaderNodeMixRGB')
-        mix.blend_type='MULTIPLY'
-        mix.inputs[0].default_value=.65
-        tree.links.new(tex.outputs['Color'],mix.inputs[1])
-        tree.links.new(stones.outputs['Distance'],mix.inputs[2])
-        tree.links.new(mix.outputs[0],shader.inputs['Base Color'])
+    if k in (10,15,16,17,18):
+        from m3_track_material import configure
+        configure(k,tree,shader,tex.outputs['Color'])
+    if k in (2,6,23,24,25,26,27,28) and '--baseline' not in sys.argv:
+        from m3_land_material import configure
+        configure(k,tree,shader,mesh,root,coords,colors,tex.outputs['Color'])
+    if 19<=k<=22:
+        metal,rough,coat={19:(.62,.43,.05),20:(0,.24,.38),
+                          21:(.45,.49,0),22:(.05,.19,.57)}[k]
+        shader.inputs['Metallic'].default_value=metal
+        shader.inputs['Roughness'].default_value=rough
+        shader.inputs['Coat Weight'].default_value=coat
     if k in (3,8,9):
         tree.links.new(tex.outputs['Color'],shader.inputs['Emission Color'])
         shader.inputs['Emission Strength'].default_value=0.38 if k==9 else 3
@@ -172,6 +175,7 @@ east.rotation_euler=(Vector((172,-35,6))-east.location).to_track_quat('-Z','Y').
 east.data.lens=39
 scene.camera=east
 scene.render.engine='CYCLES'
+if (surface[:,0]==28).any(): scene.cycles.transparent_max_bounces=64
 scene.cycles.samples=5
 scene.cycles.use_denoising=True
 scene.render.resolution_x=1280
@@ -196,6 +200,13 @@ def track_view(t,x,z):
     return Vector((e+x*dn,n-x*de,z))
 height_profile=np.frombuffer(pack,dtype="<f4",offset=16+route.nbytes,count=route.size).reshape(-1,4)
 for name,t,x,z,target,tx,tz in [
+    ('Bank',3590,2,3.4,3612,15,1.7),
+    ('Town',4260,-13,6.2,4290,-44,5.1),
+    ('YokosukaWest',3855,-4.05,2.7,3890,-7,2.6),
+    ('Support',4478,1.8,4.65,4484,0,6.63),
+    ('Tokaido',4488,0,2.65,4510,0,4.45),
+    ('Yokosuka',4629,-4.05,2.7,4640,-5.6,4.7),
+    ('Head',4499,0,3.65,4510,2.12,4.55),
     ('Traffic',2290,0,3.1,2335,2,2.3),
     ('FreightTraffic',2280,-30,13,2320,-9,2),
     ('BridgeTraffic',3775,5,39,3842,5,7),
@@ -260,5 +271,33 @@ cam.rotation_euler=(Vector((67,196,1))-cam.location).to_track_quat('-Z','Y').to_
 cam.data.lens=32
 scene.camera=cam
 scene.render.filepath=str(folder/'Ofuna-Throat.png')
-bpy.ops.wm.save_as_mainfile(filepath=str(folder/"Ofuna.blend"))
-render_preview()
+if review:
+    scene.cycles.samples=12
+    views=('Tokaido','YokosukaWest','Bank','Town') if landscape else ('Tokaido','Head','Yokosuka','Support')
+    for name in views:
+        scene.camera=bpy.data.objects[name]
+        scene.render.filepath=str(review_dir/(name+'.png'))
+        if name=='Tokaido' and '--baseline' not in sys.argv:
+            bpy.ops.wm.save_as_mainfile(filepath=str(review_dir/('Ofuna-Landscape.blend' if landscape else 'Ofuna-Overhead.blend')))
+        bpy.ops.render.render(write_still=True)
+elif track_review:
+    out=folder/'Track'
+    from shutil import copyfile
+    (out/'before').mkdir(exist_ok=True)
+    for file in [*sorted((folder/'Daylight').glob('Turnout-*.png')),folder/'Daylight'/'Platform-12.png']:
+        target=out/'before'/file.name
+        if file.exists() and not target.exists():
+            copyfile(file,target)
+    copyfile(Path(__file__).with_name('m3_track.html'),out/'index.html')
+    scene.camera=bpy.data.objects['Turnout']
+    scene.cycles.samples=24
+    scene.render.filepath=str(out/'Turnout-12.png')
+    bpy.ops.wm.save_as_mainfile(filepath=str(out/'Ofuna-Track.blend'))
+    for hour,name in [(12,'Turnout'),(16,'Turnout'),(12,'Platform'),(7,'Turnout'),(17,'Turnout')]:
+        illuminate(scene,hour)
+        scene.camera=bpy.data.objects[name]
+        scene.render.filepath=str(out/f'{name}-{hour:02}.png')
+        bpy.ops.render.render(write_still=True)
+else:
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder/"Ofuna.blend"))
+    render_preview()
