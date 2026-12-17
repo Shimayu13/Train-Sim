@@ -1,0 +1,27 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>戸塚｜沿線景観の比較</title>
+<style>
+body{margin:4vw auto;width:92%;max-width:1500px;background:#101c23;color:#edf5f4;font:15px/1.75 system-ui}header,nav{display:flex;flex-wrap:wrap;gap:12px;align-items:center}header{justify-content:space-between;border-bottom:1px solid #41545c}b,a{color:#86decd}button,select{font:inherit;padding:6px 14px;border:1px solid #55727b;border-radius:6px;color:inherit;background:#203540}button[aria-pressed=true]{background:#86decd;color:#0d2027}nav{margin:24px 0}main{display:grid;grid-template-columns:1fr 1fr;gap:20px}section{min-width:0}figure{aspect-ratio:16/9;position:relative;overflow:hidden;margin:8px 0;background:#071318}img{width:100%;position:absolute;top:50%;transform:translateY(-50%)}#ref{height:100%;object-fit:contain}i{position:absolute;height:100%;border-left:2px solid white}input{width:100%;accent-color:#86decd}small,p{color:#b7c9cf}footer{margin-top:26px;padding-top:16px;border-top:1px solid #41545c}@media(max-width:800px){main{grid-template-columns:1fr}h1{font-size:21px}}
+</style>
+<header><h1>大船 → 戸塚　沿線景観の比較</h1><b>M3.2.2–F　/　上り</b></header>
+<nav><button id="y">横須賀線</button><button id="t">東海道線</button><select aria-label="比較位置" id="pos"></select></nav>
+<main><section><b id="label"></b><figure><img id="ref" alt="参照画像"></figure><small id="note"></small></section>
+<section><b>左　補正前　｜　右　補正後</b><figure><img id="post" alt="補正後"><img id="pre" alt="補正前"><i id="divider"></i></figure><input aria-label="補正前の表示割合" type="range" id="slide" value="30"><small>スライダーを左端に動かすと補正後の全景を確認できます。</small></section></main>
+<footer>地図上の建物輪郭 2,737 件　／　既存と重なるもの 2,492 件　／　補完 56 件　／　保留 189 件　　<a href="coverage.csv">判定一覧 CSV</a>
+<p>実写はホームと橋を目印にした概略位置です。撮影画角・時刻は一致しません。モデル同士は同じカメラで比較しています。Blender Cycles、水平画角 64°、960 × 540。</p></footer>
+<script>
+const stations=[3590,4260,5000,5060,5120,5180,5250,5300,5330], photos={Y:[0,0,1,2,3,4,6,7,8],T:[0,0,2,3,4,5,7,8,9]}
+let line='Y'
+stations.forEach((m,j)=>pos.add(new Option(m.toLocaleString('ja')+' m　'+(j<2?'沿線':j<5?'戸塚駅南側':j<6?'駅舎付近':'戸塚駅北側'),m)))
+pos.value=5300
+function show(){
+ y.setAttribute('aria-pressed',line==='Y');t.setAttribute('aria-pressed',line==='T')
+ const j=pos.selectedIndex,n=photos[line][j],file=line+'-'+pos.value+'.0-cab.png'
+ pre.src='before/'+file;post.src=file;ref.src=n?'../Review/'+line+n+'.jpg':pre.src
+ label.textContent=n?'実写　'+line+n:'補正前　全景'
+ note.textContent=j<2?'この地点には対応する実写がありません。地図に基づく補完の確認用です。':j<5?'左側の建物の窓割り、高架通路と階段に注目してください。':j<6?'駅舎の手前にある横梁を比較できます。':'跨線橋の屋根の波形と左手の階段が比較の目印です。'
+}
+y.onclick=()=>{line='Y';show()};t.onclick=()=>{line='T';show()};pos.onchange=show
+slide.oninput=()=>{pre.style.clipPath='inset(0 '+(100-slide.value)+'% 0 0)';divider.style.left=slide.value+'%'}
+slide.oninput();show()
+</script></html>

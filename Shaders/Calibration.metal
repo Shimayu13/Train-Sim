@@ -116,7 +116,9 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         texture2d<float> spray [[texture(13)]],
         depth2d<float> corridor [[texture(8)]], constant float4 &center [[buffer(3)]], constant float4 &sun [[buffer(0)]]) {
     Daylight d=daylight(sun);
-    float fog = smoothstep(8.0,360.0,in.distance*d.haze);
+    // Keep the distant terrain visible beyond the foreground haze.
+    bool ridge = in.kind == 30 && distance(in.color,float3(82,106,80)/255.f)<.003f;
+    float fog = smoothstep(8.f,ridge ? 630.f : 360.f,in.distance*d.haze);
     float3 face=cross(dfdx(in.world),dfdy(in.world));
     face*=rsqrt(max(dot(face,face),1.e-20f));
     if(dot(face,in.sight)>0) face=-face;
@@ -147,6 +149,19 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
             paint=mix(paint,env,.22+.17*edge);
             paint+=direct*.36*pow(spec,24.f);
         }
+    } else if(in.kind==29 || in.kind==30) {
+        constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
+        float2 uv=in.world.xz+float2(.32f,.61f)*in.world.y;
+        float grit=concrete.sample(tiled,uv/2.35f).g;
+        float fade=1.f-smoothstep(45.f,150.f,in.distance);
+        paint*=1.f+(grit-.5f)*fade*(in.kind==29 ? .49f : .19f);
+    } else if(in.kind==31) {
+        float3 ray=normalize(in.sight);
+        float3 r=reflect(ray,face);
+        float edge=pow(1.f-saturate(dot(-ray,face)),4.f);
+        float3 sky=mix(d.horizon,d.ambient,smoothstep(.0f,.6f,r.y));
+        paint=mix(paint,sky,(.16f+.37f*edge)*smoothstep(-.25f,.4f,r.y));
+        highlight=d.tint*direct*.38f*pow(saturate(dot(r,L)),94.f);
     } else if(in.kind==28) {
         constexpr sampler branches(filter::linear,mip_filter::linear,address::clamp_to_edge);
         float4 sampleColor=spray.sample(branches,float2(in.color.r,1.f-in.color.g));
@@ -165,7 +180,11 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         paint=(in.kind==23 ? houses.sample(tiled,uv) : city.sample(tiled,uv)).rgb;
         float glass=smoothstep(.018f,.075f,paint.b-paint.r);
         float fresnel=pow(1.f-saturate(dot(-normalize(in.sight),face)),4.f);
-        paint=mix(paint,d.horizon,glass*(.08f+.25f*fresnel));
+        float3 reflected=reflect(normalize(in.sight),face);
+        float skyWeight=smoothstep(-.12f,.42f,reflected.y);
+        float3 reflection=mix(d.horizon*.43f,d.horizon,skyWeight);
+        paint=mix(paint,reflection,glass*(.11f+.35f*fresnel));
+        highlight=d.tint*direct*glass*.32f*pow(saturate(dot(reflected,L)),76.f);
         float2 room=floor(in.atlasUV*float2(8,4));
         float light=fract(sin(dot(room,float2(8.21,72.4)))*641.3);
         emission=glass*smoothstep(.65f,.7f,light)*float3(.77,.62,.38);
@@ -177,7 +196,15 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         highlight=d.tint*direct*pow(saturate(dot(r,L)),90.f)*.42f;
     } else if(in.kind==27) {
         constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
-        paint*=.77f+.4f*concrete.sample(tiled,in.world.xz/4.f).g;
+        float2 roof=in.world.xz;
+        float wear=concrete.sample(tiled,roof/4.f).g;
+        float band=roof.x*3.34225f;
+        float edge=abs(fract(band)-.5f);
+        float extent=max(.001f,fwidth(band));
+        float seam=(1.f-smoothstep(.02f,.07f+extent,edge))*(1.f-smoothstep(.12f,.5f,extent));
+        paint*=(.58f+.53f*wear)*(1.f-.38f*seam);
+        float3 r=reflect(normalize(in.sight),face);
+        highlight=d.tint*direct*.075f*pow(saturate(dot(r,L)),16.f);
     } else if(in.kind==7) {
         constexpr sampler tiled(filter::linear,mip_filter::linear,address::mirrored_repeat);
         float3 normal=cross(dfdx(in.world),dfdy(in.world));

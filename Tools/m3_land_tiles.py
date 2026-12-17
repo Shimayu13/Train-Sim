@@ -12,15 +12,21 @@ def facade(low):
     img=Image.new('RGB',(1024,512))
     d=ImageDraw.Draw(img)
     pick=rng.integers
+    # Separate stream so regenerating facades never changes the landscape maps.
+    finish=np.random.default_rng(3227+int(low))
+    palette=([(215,206,188),(215,206,188),(185,179,165),(167,160,149),
+              (190,190,186),(190,190,186),(160,158,151),(176,168,156)] if low else
+             [(186,182,171)]*3+[(162,165,162)]*2+[(169,151,135)]*3)
+    runoff=np.zeros((512,1024))
     for i in range(8):
         for j in range(4):
             def box(a,b,c,e,color):
                 d.rectangle((128*i+a,128*j+b,128*i+c,128*j+e),fill=color)
-            wall=(208,202,188) if low else (182,183,178)
+            wall=palette[i]
             box(0,0,127,127,wall)
             box(0,0,127,2,(130,126,118))
             if low:
-                for y in range(6,128,7):box(0,y,127,y,(192,187,173))
+                for y in range(6,128,7):box(0,y,127,y,tuple(c-17 for c in wall))
             else:
                 box(0,3,127,7,(151,153,152))
                 box(0,8,127,10,(218,217,210))
@@ -30,7 +36,17 @@ def facade(low):
             bottom=91 if low else 101
             if low and pick(6)==0:
                 w,top,bottom=18,31,64
+            if not low and i>=5:
+                for y in range(11,128,5):
+                    box(0,y,127,y,(151,136,123))
+                    for x in range((y%2)*6,128,12):
+                        box(x,y,x,y+4,(153,138,125))
+            # Preserve the original RNG consumption even for blind bays.
+            blank=(i==3 and low) or (i==6 and not low and j!=3)
+            if not low and i in (2,5):w,top,bottom=37,26,92
+            if low and i==2: w,top,bottom=21,32,60
             l,r=64-w,64+w
+            backing=img.crop((128*i,128*j,128*i+128,128*j+128)) if blank else None
             box(l-4,top-3,r+4,bottom+7,(140,139,133))
             box(l-2,top-2,r+2,bottom+2,(55,57,58))
             box(l,top,r,bottom,(120,128,132))
@@ -52,7 +68,29 @@ def facade(low):
                 box(l,top+16,r,top+18,(64,73,77))
             box(l-4,bottom+2,r+4,bottom+4,(222,222,216))
             box(l-3,bottom+5,r+3,bottom+6,(101,99,94))
-    save('HouseBays' if low else 'CityBays',np.asarray(img)+rng.normal(0,3,(512,1024,1)))
+            if blank:
+                img.paste(backing,(128*i,128*j))
+                if j%2==0:
+                    box(75,34,95,49,(99,96,89))
+                    for y in range(34,49,3):box(74,y,95,y,(185,182,171))
+                continue
+            if low and i==7:
+                for y in range(top,bottom,4):
+                    box(l,y,r,y+2,(128,125,117))
+                    box(l,y+3,r,y+3,(94,90,87))
+            if not low and i<3:
+                for x in (36,92):box(x,top,x+2,bottom,(65,71,72))
+            for edge in (l-2,r+2):
+                length=finish.uniform(9,58)
+                for n in range(int(length)):
+                    x=i*128+edge
+                    runoff[(j*128+bottom+7+n)%512,x-3:x+4]+=finish.uniform(12,33)*(1-n/length)*np.array([.1,.3,.6,1,.7,.4,.2])
+    def texture(w,h):
+        grid=finish.normal(size=(h,w)).astype('f')
+        tile=Image.fromarray(np.tile(grid,(3,3))).resize((3072,1536),Image.Resampling.BICUBIC)
+        return np.asarray(tile)[512:1024,1024:2048]
+    age=texture(13,6)*6+texture(100,40)*3+texture(380,9)*2-runoff
+    save('HouseBays' if low else 'CityBays',np.asarray(img)+age[:,:,None]+rng.normal(0,3,(512,1024,1)))
 
 def field(n):
     # Toroidal interpolation keeps mipmapped noise continuous at tile boundaries.

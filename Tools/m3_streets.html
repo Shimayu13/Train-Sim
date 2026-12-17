@@ -1,0 +1,37 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>大船 → 戸塚　沿線風景の比較</title>
+<style>
+body{background:#10171e;color:#f0f3f7;margin:3vw auto;width:92%;max-width:1400px;font:15px system-ui}
+h1{font-size:clamp(20px,3vw,30px);font-weight:600;margin:6px 0 20px}
+nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+small,p,footer{color:#a6bacb}small{letter-spacing:.1em}
+select{background:#1e2c39;color:inherit;font:inherit;border:1px solid #41556a;border-radius:7px;padding:8px}
+figure{position:relative;aspect-ratio:16/9;margin:18px 0;background:black;overflow:hidden}
+img{position:absolute;inset:0;width:100%}#divider{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none}
+input{flex:1;accent-color:#ffc887;min-width:80px}b{color:#ffd09b;font-weight:500}
+</style>
+<small>M3.2.2-E　／　大船 → 戸塚</small>
+<h1>沿線道路・住宅地・生活感</h1>
+<nav><label>比較地点　<select id="place">
+<option value="Estate">住宅地と道路</option>
+<option value="Street">駐車場と街路灯</option>
+<option value="Bank">防護柵沿いの植生</option>
+<option value="Tokaido">東海道線　戸塚駅手前</option>
+<option value="YokosukaWest">横須賀線　前方</option>
+<option value="Town">沿線の住宅地</option>
+</select></label></nav>
+<figure><img id="right" alt="改善後"><img id="left" alt="変更前"><div id="divider"></div></figure>
+<footer><b>変更前</b><input type="range" value="45" aria-label="比較の境界"><b>改善後</b></footer>
+<p>境界を左端に移動すると、改善後の風景を全面で確認できます。Blender Cycles による比較です。運転画面では Metal を使用します。</p><p>国土地理院の道路中心線を加工。住宅設備・駐車車両・電柱等は景観用の推定配置です。</p>
+<script>
+const $=s=>document.querySelector(s);
+function render(){
+ const file=$('#place').value+'.png';
+ $('#left').src='before/'+file;
+ $('#right').src=file;
+}
+function slide(){const x=$('input').value;$('#left').style.clipPath='inset(0 '+(100-x)+'% 0 0)';$('#divider').style.left=x+'%'}
+for(const sel of document.querySelectorAll('select'))sel.onchange=render;
+$('input').oninput=slide;render();slide();
+</script></html>

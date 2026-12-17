@@ -38,7 +38,19 @@ def configure(k,tree,shader,mesh,root,coords,colors,paint):
         tex=image('HouseBays' if k==23 else 'CityBays')
         link(node('TexCoord',-1120,80).outputs['UV'],tex.inputs['Vector'])
         color=tex.outputs[0]
-        rough=.54
+        # Cool panes have a positive blue-red difference in linear RGB.
+        sep=node('SeparateColor',-640,410)
+        link(color,sep.inputs[0])
+        delta=node('Math',-460,410)
+        delta.operation='SUBTRACT'
+        link(sep.outputs[2],delta.inputs[0])
+        link(sep.outputs[0],delta.inputs[1])
+        mask=node('MapRange',-250,460)
+        link(delta.outputs[0],mask.inputs[0])
+        for i,v in enumerate((.018,.075,.74,.17),1):
+            mask.inputs[i].default_value=v
+        link(mask.outputs[0],shader.inputs['Roughness'])
+        rough=.74
         amount=.008
     else:
         coord=node('TexCoord',-1400,50).outputs['Object']
@@ -60,6 +72,24 @@ def configure(k,tree,shader,mesh,root,coords,colors,paint):
             link(scale.outputs[0],tex.inputs['Vector'])
             color=product(paint,tex.outputs[0],.66) if k==6 else tex.outputs[0]
             amount=.048 if k==6 else .021
+        if k==27:
+            # Narrow seams and broad weathering in metre coordinates.
+            wave=node('TexWave',-830,370)
+            wave.bands_direction='X'
+            wave.inputs['Scale'].default_value=2.1
+            link(coord,wave.inputs['Vector'])
+            ramp=node('ValToRGB',-590,370)
+            link(wave.outputs[0],ramp.inputs[0])
+            ramp.color_ramp.elements[0].color=(.52,.49,.46,1)
+            ramp.color_ramp.elements[1].position=.065
+            color=product(color,ramp.outputs[0],.85)
+            patch=node('TexNoise',-860,650)
+            patch.inputs['Scale'].default_value=.63
+            patch.inputs['Detail'].default_value=5
+            link(coord,patch.inputs[0])
+            color=product(color,patch.outputs[0],.45)
+            amount=.026
+            rough=.63
         if k==26:
             shader.inputs['Coat Weight'].default_value=.62
             rough=.22
@@ -68,7 +98,7 @@ def configure(k,tree,shader,mesh,root,coords,colors,paint):
     bump=node('Bump',-240,-270)
     bump.inputs['Distance'].default_value=amount
     bump.inputs['Strength'].default_value=.59
-    link(color if k in (23,24,6,2) else noise.outputs[0],bump.inputs['Height'])
+    link(ramp.outputs[0] if k==27 else color if k in (23,24,6,2) else noise.outputs[0],bump.inputs['Height'])
     link(bump.outputs[0],shader.inputs['Normal'])
     link(color,shader.inputs['Base Color'])
     shader.inputs['Roughness'].default_value=rough

@@ -9,8 +9,11 @@ folder=Path('Local/M3').resolve()
 root=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources')
 track_review='--track-review' in sys.argv
 landscape='--landscape-review' in sys.argv
-review=landscape or '--overhead-review' in sys.argv
-review_dir=folder/('Landscape' if landscape else 'Overhead')
+streets='--streets-review' in sys.argv
+finish='--finish-review' in sys.argv
+match_review=finish or '--match-review' in sys.argv
+review=match_review or streets or landscape or '--overhead-review' in sys.argv
+review_dir=folder/('Match' if match_review else 'Streets' if streets else 'Landscape' if landscape else 'Overhead')
 if '--baseline' in sys.argv:
     review_dir=review_dir/'before'
 source=review_dir if review else folder/'Track' if track_review else root
@@ -31,7 +34,7 @@ def render_preview():
     if '--traffic-only' not in sys.argv or Path(scene.render.filepath).stem in ('Traffic','FreightTraffic','BridgeTraffic'):
         bpy.ops.render.render(write_still=True)
 
-for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete','Tactile tiles','Brushed train steel','Tinted train glazing','Running surface','Rail web and foot','Concrete sleepers','Rail pads','Galvanized fittings','Porcelain insulators','Overhead wires','Signal glass','Residential walls','Urban walls','Verge grasses','River surface','Roof finishes','Leaf clusters']):
+for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform lights','LOD2 East','LOD2 Station','Vegetation','Ofuna balconies','Signal lights','Reflective signs','Ballast','Station concrete','Tactile tiles','Brushed train steel','Tinted train glazing','Running surface','Rail web and foot','Concrete sleepers','Rail pads','Galvanized fittings','Porcelain insulators','Overhead wires','Signal glass','Residential walls','Urban walls','Verge grasses','River surface','Roof finishes','Leaf clusters','Street asphalt','Residential details','Parked car glazing']):
     mask=surface[:,0]==k
     data=values[mask].reshape(-1,4)
     if not len(data):continue
@@ -49,6 +52,21 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
     tree=mat.node_tree
     shader=next(n for n in tree.nodes if n.type=='BSDF_PRINCIPLED')
     shader.inputs['Roughness'].default_value=.78
+    if k==31:
+        shader.inputs['Coat Weight'].default_value=.75
+        shader.inputs['Roughness'].default_value=.16
+    if k==30:
+        shader.inputs['Roughness'].default_value=.65
+    if k==29:
+        grit=tree.nodes.new('ShaderNodeTexNoise')
+        grit.inputs['Scale'].default_value=28
+        grit.inputs['Detail'].default_value=3
+        tree.links.new(tree.nodes.new('ShaderNodeTexCoord').outputs['Object'],grit.inputs[0])
+        bump=tree.nodes.new('ShaderNodeBump')
+        bump.inputs['Distance'].default_value=.006
+        tree.links.new(grit.outputs[0],bump.inputs['Height'])
+        tree.links.new(bump.outputs[0],shader.inputs['Normal'])
+        shader.inputs['Roughness'].default_value=.92
     if k in (13,14):
         shader.inputs['Metallic'].default_value=.72 if k==13 else .08
         shader.inputs['Roughness'].default_value=.31 if k==13 else .105
@@ -148,7 +166,7 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
     if k in (10,15,16,17,18):
         from m3_track_material import configure
         configure(k,tree,shader,tex.outputs['Color'])
-    if k in (2,6,23,24,25,26,27,28) and '--baseline' not in sys.argv:
+    if k in (2,6,23,24,25,26,27,28) and (streets or '--baseline' not in sys.argv):
         from m3_land_material import configure
         configure(k,tree,shader,mesh,root,coords,colors,tex.outputs['Color'])
     if 19<=k<=22:
@@ -200,6 +218,8 @@ def track_view(t,x,z):
     return Vector((e+x*dn,n-x*de,z))
 height_profile=np.frombuffer(pack,dtype="<f4",offset=16+route.nbytes,count=route.size).reshape(-1,4)
 for name,t,x,z,target,tx,tz in [
+    ('Street',4571,-68,6.5,4590,-77,1.15),
+    ('Estate',4260,-23,14,4325,-52,1),
     ('Bank',3590,2,3.4,3612,15,1.7),
     ('Town',4260,-13,6.2,4290,-44,5.1),
     ('YokosukaWest',3855,-4.05,2.7,3890,-7,2.6),
@@ -271,14 +291,27 @@ cam.rotation_euler=(Vector((67,196,1))-cam.location).to_track_quat('-Z','Y').to_
 cam.data.lens=32
 scene.camera=cam
 scene.render.filepath=str(folder/'Ofuna-Throat.png')
-if review:
+if finish:
+    target=folder/'Finish'
+    target.mkdir(exist_ok=True)
+    scene.camera=bpy.data.objects['Estate']
+    scene.render.filepath=str(target/'Estate.png')
+    bpy.ops.wm.save_as_mainfile(filepath=str(target/'Ofuna-Finish.blend'))
+elif match_review:
+    scene.camera=bpy.data.objects['YokosukaApproach']
+    scene.cycles.samples=12
+    scene.render.filepath=str(review_dir/'Approach.png')
+    bpy.ops.wm.save_as_mainfile(filepath=str(review_dir/'Ofuna-Match.blend'))
+elif review:
     scene.cycles.samples=12
     views=('Tokaido','YokosukaWest','Bank','Town') if landscape else ('Tokaido','Head','Yokosuka','Support')
+    if streets: views=('Tokaido','Town','Estate','Street','YokosukaWest','Bank')
     for name in views:
+        if streets and '--baseline' in sys.argv and name not in ('Estate','Street'):continue
         scene.camera=bpy.data.objects[name]
         scene.render.filepath=str(review_dir/(name+'.png'))
         if name=='Tokaido' and '--baseline' not in sys.argv:
-            bpy.ops.wm.save_as_mainfile(filepath=str(review_dir/('Ofuna-Landscape.blend' if landscape else 'Ofuna-Overhead.blend')))
+            bpy.ops.wm.save_as_mainfile(filepath=str(review_dir/('Ofuna-Streets.blend' if streets else 'Ofuna-Landscape.blend' if landscape else 'Ofuna-Overhead.blend')))
         bpy.ops.render.render(write_still=True)
 elif track_review:
     out=folder/'Track'
