@@ -9,11 +9,10 @@ public struct CabLighting: Sendable, Equatable {
     public var hour: Int { Self.hours[code % 16] }
     public var sky: Int { code / 16 }
 
-    // Artistic sun path for the straight practice track, Z up, Y forward.
+    // Equinox, JST standard meridian 135 E. East, north, up, weather.
     var sun: SIMD4<Float> {
-        let t = Float(hour-12) * .pi / 13
-        let elevation = cos(t) * 0.72
-        let azimuth = -t * 0.83
-        return [sin(azimuth)*cos(elevation),cos(azimuth)*cos(elevation),sin(elevation),Float(sky)]
+        let lat = Float(35.354) * .pi / 180
+        let angle = (Float(hour-12)*15 + 4.531) * .pi / 180
+        return [-sin(angle), -sin(lat)*cos(angle), cos(lat)*cos(angle), Float(sky)]
     }
 }

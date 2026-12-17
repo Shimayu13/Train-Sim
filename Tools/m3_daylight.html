@@ -1,0 +1,35 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>大船 → 戸塚　光と影の比較</title>
+<style>
+body{background:#10171e;color:#f0f3f7;margin:3vw auto;width:92%;max-width:1400px;font:15px system-ui}
+h1{font-size:clamp(20px,3vw,30px);font-weight:600;margin:6px 0 20px}
+nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+small,p,footer{color:#a6bacb}small{letter-spacing:.1em}
+select{background:#1e2c39;color:inherit;font:inherit;border:1px solid #41556a;border-radius:7px;padding:8px}
+figure{position:relative;aspect-ratio:16/9;margin:18px 0;background:black;overflow:hidden}
+img{position:absolute;inset:0;width:100%}#divider{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none}
+input{flex:1;accent-color:#ffc887;min-width:80px}b{color:#ffd09b;font-weight:500}
+</style>
+<small>TRAIN-SIM　/　M3.2.2-A　　BLENDER CYCLES</small>
+<h1>大船 → 戸塚　光と影の比較</h1>
+<nav><select id="place" aria-label="視点"><option value="Traffic">立体交差付近</option><option value="Platform">戸塚駅</option><option value="Turnout">分岐器</option></select>
+<label>左　<select id="first"></select></label><label>右　<select id="second"></select></label></nav>
+<figure><img id="right" alt="右側の時刻"><img id="left" alt="左側の時刻"><div id="divider"></div></figure>
+<footer><b id="a"></b><input type="range" value="50" aria-label="比較の境界"><b id="b"></b></footer>
+<p>スライダーで境界を動かすと、同じ構図で時刻ごとの違いを確認できます。太陽高度は分点の近似値です。運転中のMetal描画とは異なります。</p>
+<script>
+const $=s=>document.querySelector(s), times={'07':'15.8','12':'54.4','16':'20.5','17':'8.5'};
+for(const sel of [$('#first'),$('#second')])for(const h of ['07','12','16','17'])sel.add(new Option(h+':00',h));
+$('#first').value='12';$('#second').value='16';
+function render(){
+ for(const [side,id,label] of [['left','first','a'],['right','second','b']]){
+ const hour=$('#'+id).value;
+ $('#'+side).src=$('#place').value+'-'+hour+'.png';
+ $('#'+label).textContent=hour+':00　'+times[hour]+'°';
+ }
+}
+function slide(){const x=$('input').value;$('#left').style.clipPath='inset(0 '+(100-x)+'% 0 0)';$('#divider').style.left=x+'%'}
+for(const sel of document.querySelectorAll('select'))sel.onchange=render;
+$('input').oninput=slide;render();slide();
+</script></html>

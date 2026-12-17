@@ -71,7 +71,7 @@ Daylight daylight(float4 sun) {
     float warm = 1-smoothstep(.04,.50,sun.z);
     float cover = sun.w==0 ? 0 : (sun.w==1 ? .78 : .96);
     float haze = sun.w==3 ? 7 : (sun.w==2 ? 2.5 : 1);
-    float direct = smoothstep(-.015,.14,sun.z)*(1-cover);
+    float direct = smoothstep(0.,.14,sun.z)*(1-cover);
     float3 tint = mix(float3(1,.97,.88),float3(1,.48,.19),warm);
     float3 ambient = mix(float3(.012,.023,.062),float3(.74,.84,1),day);
     ambient *= mix(1.0, .69, cover)*(sun.w==2 ? .62 : 1);
@@ -80,9 +80,44 @@ Daylight daylight(float4 sun) {
     if(sun.w==2) horizon*=.64;
     return {day,direct,haze,ambient,tint,horizon};
 }
-fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], texture2d<float> balconyTile [[texture(6)]], texture2d<float> concrete [[texture(7)]], constant float4 &sun [[buffer(0)]]) {
+// World position is east, up, north. Snap the light projection to whole
+// texels so a moving camera does not move the shadow grid over the sleepers.
+float3 corridorSpace(float3 p,float4 center,float3 L) {
+    float3 u=normalize(cross(float3(0,1,0),L));
+    float3 v=cross(L,u);
+    float2 origin=float2(dot(center.xyz,u),dot(center.xyz,v));
+    float texel=192.f/center.w;
+    float2 xy=float2(dot(p,u),dot(p,v))-round(origin/texel)*texel;
+    return float3(xy/96.f,.5f-dot(p-center.xyz,L)/640.f);
+}
+vertex float4 corridorVertex(uint id [[vertex_id]],device const RoutePoint *points [[buffer(1)]],
+        constant float4 &sun [[buffer(2)]],constant float4 &center [[buffer(3)]],
+        constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]]) {
+    float3 p=(vehicle*float4(passengerPose(points[id],crowd),1)).xyz;
+    return float4(corridorSpace(p,center,sun.xzy),1);
+}
+float corridorLight(float3 p,float3 n,float3 L,float4 center,depth2d<float> map) {
+    float slope=1.f-saturate(dot(n,L));
+    float3 q=corridorSpace(p+n*(.025f+.11f*slope),center,L);
+    float fade=smoothstep(.77f,.98f,max(abs(q.x),abs(q.y)));
+    if(fade>=1.f || q.z<=0 || q.z>=1) return 1;
+    constexpr sampler pc(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float2 uv=q.xy*float2(.5,-.5)+.5;
+    float value=0;
+    for(int i=-1;i<=1;i+=2) for(int j=-1;j<=1;j+=2)
+        value+=map.sample_compare(pc,uv+float2(i,j)*.55f/center.w,q.z-.00008f);
+    return mix(.25f*value,1.f,fade);
+}
+fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], texture2d<float> balconyTile [[texture(6)]], texture2d<float> concrete [[texture(7)]],
+        depth2d<float> corridor [[texture(8)]], constant float4 &center [[buffer(3)]], constant float4 &sun [[buffer(0)]]) {
     Daylight d=daylight(sun);
     float fog = smoothstep(8.0,360.0,in.distance*d.haze);
+    float3 face=cross(dfdx(in.world),dfdy(in.world));
+    face*=rsqrt(max(dot(face,face),1.e-20f));
+    if(dot(face,in.sight)>0) face=-face;
+    float3 L=sun.xzy;
+    float direct=d.direct;
+    if(direct>.001f) direct*=corridorLight(in.world,face,L,center,corridor);
     float3 paint=in.color;
     float3 emission=0;
     if(in.kind==8) {
@@ -101,10 +136,10 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float spec=saturate(dot(r,float3(sun.x,sun.z,sun.y)));
         if(in.kind==14) {
             paint=mix(paint,env,.18+.53*edge);
-            paint+=d.direct*pow(spec,180.f)*.65;
+            paint+=direct*pow(spec,180.f)*.65;
         } else {
             paint=mix(paint,env,.22+.17*edge);
-            paint+=d.direct*.36*pow(spec,24.f);
+            paint+=direct*.36*pow(spec,24.f);
         }
     } else if(in.kind==6) {
         float3 leaf=floor(in.world*11.);
@@ -175,7 +210,15 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     }
     float beam=(1-smoothstep(2.,5.+in.distance*.13,abs(in.lateral-.5)))
                *(1-smoothstep(22.,92.,in.distance))*(1-smoothstep(2.,5.,in.world.y));
-    float3 lit=paint*(sqrt(d.ambient)*.85+d.tint*d.direct*.24);
+    float warm=1.f-smoothstep(.05f,.5f,sun.z);
+    float skyWeight=.53f+.32f*face.y;
+    float3 fill=d.ambient*skyWeight*(1.f-.47f*d.direct);
+    fill+=d.day*float3(.16,.125,.095)*(1.f-skyWeight);
+    float3 key=d.tint*direct*(1.08f+.28f*warm)*saturate(dot(face,L));
+    float3 lit=paint*sqrt(max(fill+key,float3(0)));
+    // Soft shoulder for pale concrete and reflected sun.
+    float3 over=max(lit-.8f,float3(0));
+    lit=min(lit,float3(.8f))+over/(1.f+5.f*over);
     lit+=(1-d.day)*(emission+paint*beam*float3(.64,.62,.55));
     return float4(mix(lit,d.horizon,fog),1);
 }
@@ -185,10 +228,22 @@ vertex SkyVertex skyVertex(uint id [[vertex_id]], constant float4 &mapping [[buf
     constexpr float2 points[] = {{-1,-1},{3,-1},{-1,3}};
     return {float4(points[id], 0.99999, 1), points[id]*mapping.xy + mapping.zw};
 }
-fragment float4 skyFragment(SkyVertex in [[stage_in]], constant float4 &sun [[buffer(0)]]) {
+fragment float4 skyFragment(SkyVertex in [[stage_in]], constant float4 &sun [[buffer(0)]],
+        constant float4 &camera [[buffer(2)]],constant float4 &pose [[buffer(4)]],
+        constant float4 &profile [[buffer(5)]]) {
     Daylight d=daylight(sun);
-    float3 top=mix(float3(.012,.022,.065),sun.w==0 ? float3(.26,.54,.84) : d.horizon*.77,d.day);
-    return float4(mix(d.horizon,top,smoothstep(.06,1.18,in.uv.y)),1);
+    float2 slope=float2(in.uv.x,(in.uv.y+.12)/camera.w)/cabFocal(camera.x);
+    float3 ray=normalize(float3(slope,1));
+    float3 toSun=relativePoint(sun.xzy,float4(0,0,pose.zw),float4(0,profile.yz,0));
+    float cosSun=saturate(dot(ray,toSun));
+    float elevation=saturate(dot(ray,relativePoint(float3(0,1,0),float4(0,0,pose.zw),float4(0,profile.yz,0))));
+    float3 top=mix(float3(.012,.022,.065),sun.w==0 ? float3(.18,.44,.76) : d.horizon*.76,d.day);
+    float3 sky=mix(d.horizon,top,1.f-exp(-3.6f*elevation));
+    float angle=length(ray-toSun);
+    float edge=max(.0003f,fwidth(angle));
+    float disc=1.f-smoothstep(.00465f-edge,.00465f+edge,angle);
+    sky+=d.direct*d.tint*(.17f*pow(cosSun,9.f)+.44f*exp(-angle*16.f)+disc*3.f);
+    return float4(sky,1);
 }
 
 // Tools/export_cab.py: 24-byte vertices in Blender world coordinates.

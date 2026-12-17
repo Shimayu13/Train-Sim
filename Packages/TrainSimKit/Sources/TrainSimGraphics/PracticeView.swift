@@ -83,6 +83,8 @@ public final class PracticeView: MTKView {
     private var crowdLimit: Float = 10
     private var sun = CabLighting().sun
     private var wetScene: (any MTLTexture)?
+    private var corridorMap: (any MTLTexture)?
+    private var corridorPipeline: (any MTLRenderPipelineState)?
     private var exteriorMap: (any MTLTexture)?
     private var exteriorPipeline, glass: (any MTLRenderPipelineState)?
     // The Mac simulation uses the same immutable metre samples as the renderer.
@@ -189,10 +191,19 @@ public final class PracticeView: MTKView {
         shadowMap = gpu.makeTexture(descriptor:map)
         shadow.vertexFunction = library.makeFunction(name:"exteriorVertex")
         exteriorPipeline = try gpu.makeRenderPipelineState(descriptor:shadow)
+        shadow.vertexFunction = library.makeFunction(name:"corridorVertex")
+        corridorPipeline = try gpu.makeRenderPipelineState(descriptor:shadow)
+        #if os(macOS)
+        map.width = 2048
+        #else
+        map.width = 1024
+        #endif
+        map.height = map.width
+        corridorMap = gpu.makeTexture(descriptor:map)
         map.width = 512
         map.height = 512
         exteriorMap = gpu.makeTexture(descriptor:map)
-        guard shadowMap != nil, exteriorMap != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
+        guard shadowMap != nil, corridorMap != nil, exteriorMap != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         let pixel = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
         lcd = gpu.makeTexture(descriptor:pixel)
         var dark: UInt32 = 0xff21140d
@@ -240,7 +251,7 @@ public final class PracticeView: MTKView {
     public override func draw(_ rect: CGRect) {
         guard let route, let sky, let track, let command = queue?.makeCommandBuffer(),
               let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
-              let shadowMap, let exteriorMap, let exteriorPipeline else { return }
+              let corridorMap, let corridorPipeline, let shadowMap, let exteriorMap, let exteriorPipeline else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if let position = positionAtDraw?(now) { meters = position }
         if measureFrames { recordFrame(now) }
@@ -262,6 +273,8 @@ public final class PracticeView: MTKView {
         var crowd = SIMD2<Float>(Float(glassClock?(now) ?? now), crowdLimit)
         let vehicles = route.traffic.visible(at:glassClock?(now) ?? now, eye:SIMD2(pose.x,pose.y), line:line)
         var identity = matrix_identity_float4x4
+        var worldSun = sun
+        var center = SIMD4(pose.x+forward.x*42,profile.x+3,pose.y+forward.y*42,Float(corridorMap.width))
         if lastShadowZ != z || !vehicles.isEmpty || (4810...5359).contains(meters) {
             let outside = MTLRenderPassDescriptor()
             outside.depthAttachment.texture = exteriorMap
@@ -283,6 +296,25 @@ public final class PracticeView: MTKView {
                 RouteTraffic.draw(vehicles,light)
             }
             light.endEncoding()
+            let terrain = MTLRenderPassDescriptor()
+            terrain.depthAttachment.texture = corridorMap
+            terrain.depthAttachment.loadAction = .clear
+            terrain.depthAttachment.clearDepth = 1
+            terrain.depthAttachment.storeAction = .store
+            guard let caster = command.makeRenderCommandEncoder(descriptor:terrain) else { return }
+            if sun.z > 0 {
+                caster.setRenderPipelineState(corridorPipeline)
+                caster.setDepthStencilState(depth)
+                caster.setVertexBuffer(route.mesh,offset:0,index:1)
+                caster.setVertexBytes(&worldSun,length:16,index:2)
+                caster.setVertexBytes(&center,length:16,index:3)
+                caster.setVertexBytes(&crowd,length:8,index:6)
+                caster.setVertexBytes(&identity,length:64,index:7)
+                let range = route.visible(z,shadows:true)
+                caster.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
+                RouteTraffic.draw(vehicles,caster)
+            }
+            caster.endEncoding()
             lastShadowZ = vehicles.isEmpty ? z : nil
         }
         if shadowDirty, let mesh, let shadowPipeline {
@@ -322,7 +354,7 @@ public final class PracticeView: MTKView {
             }
         } else { wetScene = nil }
         guard var encoder = command.makeRenderCommandEncoder(descriptor:sceneryPass) else { return }
-        encoder.setFragmentBytes(&skyLight,length:16,index:0)
+        encoder.setFragmentBytes(&worldSun,length:16,index:0)
         encoder.setFragmentTexture(shadowMap,index:1)
         encoder.setDepthStencilState(depth)
         var mapping = projection.transform
@@ -330,6 +362,14 @@ public final class PracticeView: MTKView {
         mapping.y *= scaleY
         mapping.w -= scaleY - 1
         encoder.setVertexBytes(&mapping, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
+        let aspect = Float(drawableSize.width / max(1, drawableSize.height)) * mapping.y / mapping.x
+
+        var camera = SIMD4(eye.position(frontMeters: meters), aspect)
+        encoder.setFragmentBytes(&camera,length:16,index:2)
+        encoder.setFragmentBytes(&pose,length:16,index:4)
+        encoder.setFragmentBytes(&profile,length:16,index:5)
+        encoder.setFragmentBytes(&center,length:16,index:3)
+        encoder.setFragmentTexture(corridorMap,index:8)
         encoder.setRenderPipelineState(sky)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.setRenderPipelineState(track)
@@ -337,9 +377,6 @@ public final class PracticeView: MTKView {
         encoder.setFragmentTexture(route.photos[1],index:5)
         encoder.setFragmentTexture(route.photos[2],index:6)
         encoder.setFragmentTexture(route.photos[3],index:7)
-        let aspect = Float(drawableSize.width / max(1, drawableSize.height)) * mapping.y / mapping.x
-
-        var camera = SIMD4(eye.position(frontMeters: meters), aspect)
         encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setVertexBuffer(route.mesh,offset:0,index:1)
         encoder.setVertexBytes(&crowd,length:8,index:6)
@@ -368,6 +405,7 @@ public final class PracticeView: MTKView {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
         }
         if let mesh, let cab, let lcd {
+            encoder.setFragmentBytes(&skyLight,length:16,index:0)
             encoder.setFragmentTexture(exteriorMap,index:2)
             encoder.setRenderPipelineState(cab)
             encoder.setVertexBuffer(mesh.data,offset:16,index:1)

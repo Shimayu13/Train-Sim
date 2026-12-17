@@ -157,13 +157,8 @@ for k,name in enumerate(['Equipment and roofs','LOD1 walls','Ground','Platform l
     if k in (3,8,9):
         tree.links.new(tex.outputs['Color'],shader.inputs['Emission Color'])
         shader.inputs['Emission Strength'].default_value=0.38 if k==9 else 3
-scene.world=bpy.data.worlds.new('Day')
-scene.world.color=(.52,.66,.86)
-bpy.ops.object.light_add(type='SUN')
-sun=bpy.context.object
-sun.rotation_euler=(.5,-.55,-.2)
-sun.data.energy=3
-sun.data.angle=.06
+from m3_daylight import illuminate
+illuminate(scene)
 bpy.ops.object.camera_add(location=(130,-90,95))
 cam=bpy.context.object
 cam.rotation_euler=(Vector((42,60,7))-cam.location).to_track_quat('-Z','Y').to_euler()
