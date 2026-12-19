@@ -3,7 +3,7 @@ import Synchronization
 
 // One coherent host snapshot per render buffer. No UI calls on the audio thread.
 final class RunningMix: Sendable {
-    private let state = Atomic<UInt64>(0)
+    private let state = Atomic<UInt64>(8 << 41)
     func set(meters:Double,speed:Double,step:Int,series:Int,rain:Bool) {
         let s = UInt64(max(0,min(6000,meters))*1000)
         let v = UInt64(max(0,min(150,speed))*1000)
@@ -25,9 +25,12 @@ struct RunningFrame {
     let rain:Bool
 }
 
-// Synthetic test voices. The trial rail joints repeat every 25 m.
+// Procedural cab audio. The trial rail joints repeat every 25 m.
 struct RunningVoice {
-    private var phase:Float = 0, carrier:Float = 0, rolling:Float = 0
+    private var motorPhase: Float = 0, overtonePhase: Float = 0
+    private var rumble: Float = 0, wheelBand: Float = 0, airBand: Float = 0
+    private var jointPhase: Float = 0
+    private static let axleOffsets = [2.4, 4.5, 15.5, 17.6]
     private var speed:Float = 0, power:Float = 0, brake:Float = 0, impact:Float = 0
     private var seed:UInt32 = 8097
     private var last:Double?
@@ -47,9 +50,10 @@ struct RunningVoice {
         let before = last ?? cursor
         cursor += increment
         if increment>0 {
-            for offset in [2.4,4.5,15.5,17.6] {
+            for offset in Self.axleOffsets {
                 if floor((before-offset)/25) < floor((cursor-offset)/25) {
-                    impact = min(1,frame.speed/12)
+                    impact = min(1, frame.speed / 12)
+                    jointPhase = 0
                     events += 1
                 }
             }
@@ -58,21 +62,36 @@ struct RunningVoice {
         speed += (frame.speed-speed)*0.002
         power += (Float(max(frame.step,0))/5-power)*0.001
         brake += (Float(max(-frame.step,0))/8-brake)*0.001
-        let moving = min(1,speed*1.5)
-        let ratio = frame.series==0 ? Float(8.8) : (frame.series==1 ? 10.2 : 7.9)
-        let angular:Float = 2 * .pi / 48000
-        phase += angular*(24+speed*ratio)
-        carrier += angular*((frame.series==1 ? 780 : 510)+speed*15)
-        if phase>2 * .pi { phase-=2 * .pi }
-        if carrier>2 * .pi { carrier-=2 * .pi }
+        let moving = min(1, speed / 1.4)
+        let motion = min(1, speed / 28)
+        let angular: Float = 2 * .pi / 48000
         seed = seed &* 1664525 &+ 1013904223
-        let noise = Float(seed>>8)/8388608-1
-        rolling += (noise-rolling)*0.086
-        let tone = sin(phase)+0.34*sin(phase*3)+0.19*sin(carrier+1.8*sin(phase))
-        let drive = (power+brake*0.47)*tone*0.044
-        let rail = min(1,speed/24)*(rolling*0.23+noise*0.009)
-        let friction = brake*(noise*0.017+sin(carrier*2)*0.008)
-        impact *= 0.9981
-        return moving*(drive+rail+friction+impact*(rolling*0.55+noise*0.092))
+        let noise = Float(seed >> 8) / 8388608 - 1
+        rumble += (noise - rumble) * 0.013
+        wheelBand += (noise - wheelBand) * (0.062 + 0.20 * motion)
+        airBand += (noise - airBand) * 0.43
+
+        // Wheel/rail contact and vibration dominate during coasting.
+        let wheel = motion * (rumble * 0.66 + (wheelBand - rumble) * 0.30)
+        let airflow = motion * motion * (airBand - wheelBand) * 0.068
+
+        // A quiet inverter/gear layer follows speed and handle load.
+        let ratio: Float = frame.series == 0 ? 8.8 : (frame.series == 1 ? 10.2 : 7.9)
+        let frequency = 18 + speed * ratio
+        motorPhase += angular * frequency
+        overtonePhase += angular * (frequency * 2.013 + 8)
+        if motorPhase >= 2 * .pi { motorPhase -= 2 * .pi }
+        if overtonePhase >= 2 * .pi { overtonePhase -= 2 * .pi }
+        let load = min(1, power + brake * 0.42)
+        let traction = load * (sin(motorPhase) * 0.011 + sin(overtonePhase) * 0.004
+                               + (wheelBand - rumble) * 0.036)
+
+        // Broadband rubbing increases toward a stop and fades at standstill.
+        let braking = brake * (1 - 0.62 * motion) * (airBand - rumble) * 0.093
+        impact *= 0.9992
+        jointPhase += angular * 83
+        if jointPhase >= 2 * .pi { jointPhase -= 2 * .pi }
+        let joint = impact * (0.063 * sin(jointPhase) + wheelBand * 0.13 + noise * 0.024)
+        return moving * (wheel + airflow + traction + braking + joint)
     }
 }

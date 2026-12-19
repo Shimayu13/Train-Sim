@@ -82,6 +82,12 @@ def cab_face(code,s,low,high,verts,box):
     for x in (-.94,-.25):
         panel([v(x+dx,y,.054) for dx,y in [(0,2.04),(.024,2.04),(.49,2.27),(.45,2.27)]],black)
         patch(x+.53,2.274,.59,.024,0x0c1215,.06)
+    display(code,patch,high)
+
+def display(code,patch,high):
+    early=code=='231'
+    navy=code.startswith('235')
+    black=0x10151c
     patch(0,3.49,1.22,.255,0x080f14,.028)
     patch(.39,3.49,.34,.169,high|LED,.034)
     # Static example display. Keep the same LED lattice on the three E233s.

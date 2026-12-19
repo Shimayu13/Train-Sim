@@ -26,7 +26,7 @@ def material(c):
         kind=c>>24
         if kind in (8,9,13,14):
             m.use_nodes=True
-            bs=m.node_tree.nodes.get('Principled BSDF').inputs
+            bs=next(node for node in m.node_tree.nodes if node.type=='BSDF_PRINCIPLED').inputs
             bs['Base Color'].default_value=m.diffuse_color
             bs['Metallic'].default_value=.72 if kind==13 else .08
             bs['Roughness'].default_value=.31 if kind==13 else .105
@@ -36,26 +36,17 @@ def material(c):
                 bs['Emission Strength'].default_value=3 if kind==8 else .38
         palette[c]=m
     return palette[c]
-shared=None
+
 for i,code in enumerate(['233-3000','233-1000','233-6000','231','235-1000','engine','257-2000','259','261','235-1000:green']):
     data=np.frombuffer(vehicle(code if code=='engine' or ':' in code else code+':front'),'<u4').reshape(-1,4)
     xyz=data.view('<f4')[:,[0,2,1]]
     colors=data[::3,3]
-    if code.startswith('233') and shared:
-        mesh,indices,points=shared
-        assert np.array_equal(points,xyz)
-    else:
-        mesh=bpy.data.meshes.new(code)
-        mesh.from_pydata(xyz.tolist(),[],np.arange(len(xyz)).reshape(-1,3).tolist())
-        variants=[colors]
-        if code.startswith('233'):
-            for other in ('233-1000','233-6000'):
-                variants.append(np.frombuffer(vehicle(other+':front'),'<u4').reshape(-1,4)[::3,3])
-        _,indices,slots=np.unique(np.column_stack(variants),axis=0,return_index=True,return_inverse=True)
-        for j in indices:mesh.materials.append(material(int(colors[j])))
-        mesh.polygons.foreach_set('material_index',slots.astype('i'))
-        mesh.update()
-        if code.startswith('233'):shared=mesh,indices,xyz
+    mesh=bpy.data.meshes.new(code)
+    mesh.from_pydata(xyz.tolist(),[],np.arange(len(xyz)).reshape(-1,3).tolist())
+    _,indices,slots=np.unique(colors,return_index=True,return_inverse=True)
+    for j in indices:mesh.materials.append(material(int(colors[j])))
+    mesh.polygons.foreach_set('material_index',slots.astype('i'))
+    mesh.update()
     obj=bpy.data.objects.new('E'+code if code!='engine' else 'Freight',mesh)
     scene.collection.objects.link(obj)
     for j,slot in enumerate(obj.material_slots):

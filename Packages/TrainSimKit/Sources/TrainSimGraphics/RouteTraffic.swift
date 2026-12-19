@@ -6,6 +6,7 @@ struct RouteTraffic {
     struct Run {
         let path, model: Int
         let start, speed, period, offset: Double
+        var reversedBody = false
     }
     struct Instance {
         let mesh: MTLBuffer
@@ -68,9 +69,29 @@ struct RouteTraffic {
                 else { throw bad }
             let index = paths.count
             paths.append(zip(points,profile).map { SIMD3($0.0.x,$0.1.x,$0.0.y) })
-            return cars.enumerated().map { i, car in
-                Run(path:index, model:car.model, start:50, speed:speed,
-                    period:Double(points.count+500), offset:Double(-20*i))
+            // Car 1 remains at the Ofuna end even when travelling north.
+            let length = cars.last!.offset
+            return try cars.reversed().map { car in
+                var model = car.model
+                // Imported cabs carry baked lamps. Only the up direction
+                // needs private buffers with the opposite lighting.
+                if car.offset == 0 || car.offset == length {
+                    let (original, count) = meshes[model]
+                    guard let copy = gpu.makeBuffer(bytes: original.contents(), length: count * 16,
+                                                    options: .storageModeShared) else { throw bad }
+                    let words = copy.contents().assumingMemoryBound(to: UInt32.self)
+                    for i in stride(from: 3, to: count * 4, by: 4) {
+                        switch words[i] {
+                        case 0x08fff8dc: words[i] = 0x08ff2010
+                        case 0x08ff2010: words[i] = 0x08fff8dc
+                        default: break
+                        }
+                    }
+                    model = meshes.count
+                    meshes.append((copy, count))
+                }
+                return Run(path:index, model:model, start:50, speed:speed,
+                    period:Double(points.count+500), offset:car.offset-length, reversedBody:true)
             }
         }
         parallel[.tokaido] = try parallelTrain(2,11,branch.points,branch.profiles,20)
@@ -93,7 +114,7 @@ struct RouteTraffic {
             let a = sample(s-half), b = sample(s+half)
             let center = s<half || s>last-half ? sample(s) : (a+b)*0.5
             guard simd_distance_squared(SIMD2(center.x,center.z),eye)<520*520 else { return nil }
-            let front = simd_normalize(r.speed>0 ? b-a : a-b)
+            let front = simd_normalize((r.speed > 0) != r.reversedBody ? b-a : a-b)
             let right = simd_normalize(simd_cross(SIMD3<Float>(0,1,0),front))
             let up = simd_cross(front,right)
             let matrix = simd_float4x4(columns:(SIMD4(right,0),SIMD4(up,0),SIMD4(front,0),SIMD4(center,1)))

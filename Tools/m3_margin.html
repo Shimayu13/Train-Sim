@@ -1,0 +1,28 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>線路際｜大船から戸塚</title>
+<style>
+body{background:#121f26;color:#edf5f3;max-width:1024px;margin:4vh auto;padding:0 3%;font:16px/1.7 system-ui}b{color:#8de0d2;letter-spacing:.1em}h1{font-size:clamp(20px,4vw,30px);margin:.4em 0}nav{display:flex;gap:.5em;flex-wrap:wrap}button{background:#273940;color:inherit;border:0;padding:7px 14px;border-radius:5px;font:inherit}button[aria-pressed=true]{background:#8de0d2;color:#122021}figure{margin:18px 0;position:relative;aspect-ratio:16/9}img{position:absolute;width:100%}i{position:absolute;border-left:2px solid white;height:100%}input{width:100%;accent-color:#8de0d2}footer{display:flex;justify-content:space-between}p,small{color:#bacdd5}
+</style>
+<b>M3.2.2–N　/　大船 → 戸塚</b><h1>線路際の配線・側溝・雑草</h1>
+<nav></nav><figure><img alt="N版"><img alt="M版"><i></i></figure>
+<input aria-label="補正前の表示割合" type="range" value="45"><footer><span>左　M 版</span><span>右　N 版</span></footer>
+<p></p><small>左端でN版、右端でM版の全景を表示します。Blender Cycles　1024 × 576　各8サンプル</small>
+<script>
+const [after,before]=document.images, slider=document.querySelector('input')
+for(const [id,name,note] of [
+ ['Channel','東側の側溝','側溝の格子蓋、並列のケーブルと固定具、道床端の草を比較できます。'],
+ ['Lock','西側の配線','既設の管と蓋に沿った固定具や継ぎ目、側溝を確認できます。'],
+ ['Tokaido','東海道線','左隣の線路との間にある低い配線設備に注目してください。'],
+ ['YokosukaWest','横須賀線','右隣の線路との間のケーブルと草の分布を比較できます。']]){
+ const button=document.createElement('button')
+ button.textContent=name
+ document.querySelector('nav').append(button)
+ button.onclick=()=>{
+  document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===button))
+  after.src=id+'.png';before.src='before/'+id+'.png'
+  document.querySelector('p').textContent=note
+ }
+}
+slider.oninput=()=>{before.style.clipPath='inset(0 '+(100-slider.value)+'% 0 0)';document.querySelector('i').style.left=slider.value+'%'}
+document.querySelector('button').click();slider.oninput()
+</script></html>

@@ -6,7 +6,7 @@ root=Path('Local/M3')
 tracks=json.loads((root/'tracks.json').read_text())
 scene=bpy.context.scene
 graph=bpy.context.evaluated_depsgraph_get()
-out=root/'Weathering' if '--wear-review' in sys.argv else root/'Skyline' if '--skyline-review' in sys.argv else root/'Grove' if '--grove-review' in sys.argv else root/'Lots' if '--lots-review' in sys.argv else root/'Homes' if '--homes-review' in sys.argv else root
+out=root/'Comparison' if '--comparison-review' in sys.argv else root/'Margin' if '--margin-review' in sys.argv else root/'Weathering' if '--wear-review' in sys.argv else root/'Skyline' if '--skyline-review' in sys.argv else root/'Grove' if '--grove-review' in sys.argv else root/'Lots' if '--lots-review' in sys.argv else root/'Homes' if '--homes-review' in sys.argv else root
 with (out/'clearance.csv').open('w',newline='') as f:
     log=csv.writer(f)
     log.writerow(['line','m','side','height','distance','mesh'])

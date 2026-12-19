@@ -1,9 +1,31 @@
 """Rigid rolling stock, road vehicles and metre-sampled paths for both renderers."""
 import struct
+from pathlib import Path
+from functools import lru_cache
 import numpy as np
 
 
+@lru_cache(None)
+def imported(model):
+    with np.load(Path(__file__).with_name("passing_stock.npz")) as lib:
+        series,role=model.split(':')
+        if role=='10tail':
+            rear=lib[series+':15']
+            return lib[series+':10'].tobytes()+rear[rear[:,3]>>24==8].tobytes()
+        body=lib[model].tobytes()
+    return body
+
 def vehicle(model):
+    from m3_stock import IMPORTED
+    series,_,role=model.partition(':')
+    from m3_commuter import PROFILES,mesh
+    if series in PROFILES:
+        role={'front':'01','coach':'02','motor':'03','green':'08',
+              'rear':f'{len(PROFILES[series][0]):02}'}.get(role,role)
+        return mesh(series+':'+role)
+    if series in IMPORTED:
+        role={'front':'01','rear':'10','green':'04','coach':'02','motor':'03'}.get(role,role)
+        return imported(series+':'+role)
     verts=[]
     def box(x,y,z,w,h,d,color,kind=0):
         corners=[(x+i*w/2,y+j*h/2,z+k*d/2) for k in (-1,1) for j in (-1,1) for i in (-1,1)]
@@ -78,7 +100,7 @@ def export(file,point,lateral,down,west,yokosuka,negishi,bridges):
         if model not in models:
             models[model]=vehicle(model)
         runs.append((path,list(models).index(model),start,speed,period,spacing))
-    from m3_stock import consist
+    from m3_stock import consist,spacing
     def path_for(raw):
         arc=np.r_[0,np.cumsum(np.linalg.norm(np.diff(raw,axis=0),axis=1))]
         path=np.column_stack([np.interp(np.arange(0,arc[-1],1.),arc,p) for p in raw.T])
@@ -91,7 +113,7 @@ def export(file,point,lateral,down,west,yokosuka,negishi,bridges):
             train=list(consist(family,n))
             assert len(train)==n
             for i,model in enumerate(train):
-                add(track,model,start+slot*cycle,speed,cycle*len(variants),20*i)
+                add(track,model,start+slot*cycle,speed,cycle*len(variants),spacing(family,i))
     rotate(0,5600,-23,6400,[('233-3000',10),('231',15),('257-2000',9),('261',8),
                              ('233-3000',15),('231',10),('257-2000',14)])
     rotate(2,3220,-21,6400,[('235-1000',11),('259',6),('235-1000',15),('259',12)])

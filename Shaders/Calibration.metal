@@ -24,6 +24,7 @@ struct TrackVertex {
     float lateral;
     uint kind [[flat]];
     float3 sight;
+    float4 carRay;
 };
 float3 relativePoint(float3 p,float4 pose,float4 profile) {
     float2 delta=p.xz-pose.xy;
@@ -51,13 +52,29 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
                                device const RoutePoint *points [[buffer(1)]],
                                constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]]) {
     RoutePoint v=points[id];
-    float3 world=(vehicle*float4(passengerPose(v,crowd),1)).xyz;
-    float3 p=relativePoint(world,pose,profile)-float3(camera.xy,0);
+    float3x3 basis=float3x3(vehicle[0].xyz,vehicle[1].xyz,vehicle[2].xyz);
+    float3 rotated=basis*passengerPose(v,crowd);
+    float3 world=rotated+vehicle[3].xyz;
+    // Subtract the camera before adding small vehicle details at km-scale
+    // world coordinates. Static track geometry uses the identity transform.
+    float3 origin=float3(pose.x,profile.x,pose.y);
+    float3 relative=rotated+(vehicle[3].xyz-origin);
+    float3 p=relativePoint(relative,float4(0,0,pose.zw),float4(0,profile.yzw))-float3(camera.xy,0);
     float2 front=cabFocal(camera.x)*float2(p.x,camera.w*p.y)-float2(0,.12*p.z);
     uint bits=as_type<uint>(v.tint);
     uint surface=(bits>>31)!=0 ? 4u+((bits>>30)&1u) : uint(v.tint.w);
     if(surface>=32) surface=0;
     float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
+    // Metres in vehicle space keep the window tint and the brushed finish
+    // attached to the coach as it travels along the route.
+    if(surface==13 || surface==14) uv=float2(v.position.z,v.position.y);
+    // Stock paint codes from m3_stock_finish.py. Keep the fade in cab space.
+    if(bits==0xf3e4beu) {
+        surface=32;
+        uv=float2(v.position.x,v.position.y);
+    } else if(bits==0x91c84bu || bits==0x00845du || bits==0x203c91u ||
+              bits==0xf4e5bfu || bits==0x0091d0u || bits==0xe76b1du || bits==0x1f8341u)
+        surface=33;
     if(surface==23 || surface==24)
         uv=float2(bits&4095u,(bits>>12)&4095u)/256.f;
     // Reuse the free UV channel for track-local metres. Every range starts at
@@ -82,8 +99,9 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
             if(max(a,max(b,c))-low>.4f) uv.x=v.position.y-low;
         }
     }
-    return {float4((front-mapping.zw*p.z)/mapping.xy,1.00009*p.z-.10,p.z),
-            float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface,world-float3(pose.x,camera.y+profile.x,pose.y)};
+    return {float4((front-mapping.zw*p.z)/mapping.xy,0.10f-.00009f*p.z,p.z),
+            float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface,relative-float3(0,camera.y,0),
+            surface==14 ? float4(transpose(basis)*(relative-float3(camera.x*pose.w,camera.y,-camera.x*pose.z)),v.position.x) : float4(0)};
 }
 
 struct Daylight {
@@ -134,6 +152,30 @@ float corridorLight(float3 p,float3 n,float3 L,float4 center,depth2d<float> map)
         value+=map.sample_compare(pc,uv+float2(i,j)*.55f/center.w,q.z-.00008f);
     return mix(.25f*value,1.f,fade);
 }
+// Intersect the view with several interior planes in coach coordinates.
+// This keeps the opposite windows, seats and near handles at different depths.
+float3 coachInterior(float2 uv,float3 view,float day,float aa) {
+    float2 slope=view.zy/max(.16f,abs(view.x));
+    float2 far=uv+2.67f*slope;
+    float2 near=uv+.62f*slope;
+    float3 wall=float3(.28,.32,.31);
+    float3 interior=wall;
+    float bay=abs(fract(far.x/4.6f+.5f)-.5f)*4.6f;
+    float opening=min(min(far.y-1.89f,2.86f-far.y),min(1.46f-bay,bay-.035f));
+    interior=mix(wall,float3(.40,.56,.60)*day,smoothstep(-aa,aa,opening));
+    if(far.y<1.99f) interior=float3(.10,.18,.235);
+    if(far.y>3.08f) interior=float3(.22,.25,.255);
+    if(abs(far.x)>9.65f) interior=wall*.48f;
+    float pole=abs(fract(near.x/1.53f+.5f)-.5f)*1.53f;
+    interior=mix(interior,float3(.53,.56,.55),1.f-smoothstep(.009f,.015f+aa,pole));
+    float dx=abs(fract(near.x/.305f+.5f)-.5f)*.305f;
+    float ring=abs(length(float2(dx,near.y-2.78f))-.049f);
+    float strap=max(dx-.009f,max(2.83f-near.y,near.y-3.08f));
+    float handle=1.f-smoothstep(.004f,.009f+aa,min(ring,strap));
+    interior+=float3(.34,.35,.31)*handle*saturate(.012f/aa);
+    return interior;
+}
+
 fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], texture2d<float> balconyTile [[texture(6)]], texture2d<float> concrete [[texture(7)]],
         texture2d<float> houses [[texture(9)]], texture2d<float> city [[texture(10)]],
         texture2d<float> soil [[texture(11)]], texture2d<float> leaves [[texture(12)]],
@@ -151,7 +193,7 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     // Use a longer clear-air transition; retain visibility falloff in rain and fog.
     if(!backdrop && sun.w==0)
         fog=mix(fog,smoothstep(28.f,468.f,in.distance),d.direct);
-    float3 face=cross(dfdx(in.world),dfdy(in.world));
+    float3 face=cross(dfdx(in.sight),dfdy(in.sight));
     face*=rsqrt(max(dot(face,face),1.e-20f));
     if(dot(face,in.sight)>0) face=-face;
     float3 L=sun.xzy;
@@ -160,26 +202,77 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     float3 paint=in.color;
     float3 highlight=0;
     float3 emission=0;
-    if(in.kind==8) {
+    if(in.kind==32 || in.kind==33) {
+        if(in.kind==32) {
+            float2 uv=in.atlasUV;
+            float2 grid=float2(uv.x+uv.y,uv.y-uv.x)*14.73f;
+            float aa=max(.001f,fwidth(grid.x));
+            float coverage=1.f-smoothstep(1.43f,1.84f,uv.y);
+            float r=length(fract(grid)-.5f);
+            float dots=1.f-smoothstep(.7071f*coverage-.5f*aa,.7071f*coverage+.5f*aa,r);
+            dots=mix(dots,coverage,smoothstep(.18f,.65f,aa));
+            paint=mix(paint,float3(32,60,145)/255.f,dots);
+        }
+        float3 ray=normalize(in.sight);
+        float gloss=.035f+.19f*pow(1.f-saturate(dot(-ray,face)),5.f);
+        paint*=1.f-gloss;
+        highlight=gloss*d.horizon+d.tint*direct*.23f*pow(saturate(dot(reflect(ray,face),L)),74.f);
+    } else if(in.kind==8) {
         return float4(mix(paint*1.35,d.horizon,fog*.85),1);
     } else if(in.kind==9) {
         emission=paint*.36;
     } else if(in.kind==13 || in.kind==14) {
-        // Analytic sky/ground reflection, independent of triangle winding.
-        float3 n=cross(dfdx(in.world),dfdy(in.world));
-        n*=rsqrt(max(dot(n,n),1.e-20f));
         float3 ray=normalize(in.sight);
-        float3 r=reflect(ray,n);
-        float edge=pow(saturate(1-abs(dot(n,ray))),5.f);
-        float3 sky=mix(d.horizon,float3(.28,.52,.81)*d.day,smoothstep(.01,.65,r.y));
-        float3 env=mix(float3(.16,.15,.14)*d.day,sky,smoothstep(-.12,.13,r.y));
-        float spec=saturate(dot(r,float3(sun.x,sun.z,sun.y)));
+        float3 r=reflect(ray,face);
+        float edge=pow(1.f-saturate(dot(-ray,face)),5.f);
+        float3 sky=mix(d.horizon,d.ambient*.70f,smoothstep(.015f,.68f,r.y));
+        float3 ground=d.day*float3(.205,.175,.155);
+        // Approximate nearby shade in the reflected direction from the
+        // corridor shadow map. Keep the actual sky separate from diffuse light.
+        float openSky=1.f;
+        if(d.direct>.001f && in.distance<94.f) {
+            float nearby=corridorLight(in.world+3.5f*r,face,L,center,corridor);
+            openSky-=.43f*d.direct*(1.f-nearby)*(1.f-smoothstep(60.f,94.f,in.distance));
+        }
+        float horizon=in.kind==14 ? .045f : .21f;
+        float3 env=mix(ground,sky*openSky,smoothstep(-horizon,horizon,r.y));
+        float spec=saturate(dot(r,L));
+        float h=in.atlasUV.y;
         if(in.kind==14) {
-            paint=mix(paint,env,.18+.53*edge);
-            paint+=direct*pow(spec,180.f)*.65;
+            float f=.135f+.62f*edge;
+            float visor=smoothstep(2.80f,3.31f,h);
+            float aa=clamp(fwidth(h),.003f,.07f);
+            float3 view=normalize(in.carRay.xyz);
+            float3 inside=float3(0);
+            float transmission=0;
+            if(distance(in.color,float3(50,74,78)/255.f)<.004f) {
+                if(h<1.84f || h>2.93f) {
+                    float row=abs(fract((in.atlasUV.x+.56f*view.z/max(.16f,abs(view.x)))/.97f)-.5f);
+                    float level=h<1.84f ? 1.44f : 3.36f;
+                    float seat=smoothstep(.0f,.055f,min(.39f-row,level-h-.55f*view.y));
+                    inside=mix(float3(.31,.39,.38),float3(.12,.18,.24),seat);
+                } else {
+                    inside=coachInterior(in.atlasUV,view,d.day,aa);
+                }
+                transmission=.52f*smoothstep(.055f,.36f,abs(view.x));
+            } else if(abs(in.atlasUV.x)>9.3f && in.color.r<.15f) {
+                float x=in.carRay.w+1.1f*view.x;
+                float y=h+view.y;
+                float opening=smoothstep(.01f,.07f,min(.32f-abs(x+.34f),min(y-2.14f,2.91f-y)));
+                inside=mix(float3(.09,.12,.14),float3(.26,.34,.35),opening);
+                transmission=.48f*(1.f-smoothstep(2.91f,3.1f,h));
+            }
+            paint*=1.f-transmission;
+            highlight=inside*transmission*(1.f-f)*(.55f+.45f*d.day);
+            paint*=float3(.74,.87,.90)*(1.f-f)*(1.f-.57f*visor);
+            highlight+=env*f*(1.f-.37f*visor)+d.tint*direct*pow(spec,190.f)*.78f;
         } else {
-            paint=mix(paint,env,.22+.17*edge);
-            paint+=direct*.36*pow(spec,24.f);
+            float brush=1.f-smoothstep(.006f,.032f,fwidth(h));
+            float grain=sin(167.f*h+sin(in.atlasUV.x*1.3f))*.019f*brush;
+            float panel=sin(3.2f*in.atlasUV.x+.16f*sin(9.f*h));
+            float sheen=(.24f+.26f*edge+.022f*panel)*smoothstep(.8f,1.5f,h);
+            paint*=1.f-sheen+grain;
+            highlight=env*sheen+d.tint*direct*(.28f*pow(spec,28.f)+.34f*pow(spec,115.f));
         }
     } else if(in.kind==29 || in.kind==30) {
         constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
@@ -392,7 +485,7 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
 struct SkyVertex { float4 position [[position]]; float2 uv; };
 vertex SkyVertex skyVertex(uint id [[vertex_id]], constant float4 &mapping [[buffer(2)]]) {
     constexpr float2 points[] = {{-1,-1},{3,-1},{-1,3}};
-    return {float4(points[id], 0.99999, 1), points[id]*mapping.xy + mapping.zw};
+    return {float4(points[id], .00001f, 1), points[id]*mapping.xy + mapping.zw};
 }
 fragment float4 skyFragment(SkyVertex in [[stage_in]], constant float4 &sun [[buffer(0)]],
         constant float4 &camera [[buffer(2)]],constant float4 &pose [[buffer(4)]],
@@ -489,7 +582,7 @@ vertex CabPixel cabVertex(uint id [[vertex_id]], constant float4 &camera [[buffe
     float3 p=cabPosition(v,step,n);
     float3 ray = p-float3(camera.x,0,1.60);
     float2 front = cabFocal(camera.x)*float2(ray.x,camera.w*ray.z)-float2(0,.12*ray.y);
-    return {float4((front-mapping.zw*ray.y)/mapping.xy,.45*(ray.y-.035),ray.y),
+    return {float4((front-mapping.zw*ray.y)/mapping.xy,.55f*ray.y+.01575f,ray.y),
             float3(v.surface.xyz)/255.0,float2(v.uv),p,n,-ray,float(v.normal.w)/127,kind};
 }
 fragment float4 cabFragment(CabPixel in [[stage_in]],texture2d<float> lcd [[texture(0)]],
@@ -555,7 +648,7 @@ fragment float4 cabFragment(CabPixel in [[stage_in]],texture2d<float> lcd [[text
 // both the blade position and the last time each point was swept.
 vertex SkyVertex glassVertex(uint id [[vertex_id]],constant float4 &mapping [[buffer(2)]]) {
     constexpr float2 points[]={{-1,-1},{3,-1},{-1,3}};
-    return {float4(points[id],.49,1),points[id]*mapping.xy+mapping.zw};
+    return {float4(points[id],.51,1),points[id]*mapping.xy+mapping.zw};
 }
 float3 dropHash(float2 id) {
     float3 v=fract(id.xyx*float3(.1031,.1030,.0973));

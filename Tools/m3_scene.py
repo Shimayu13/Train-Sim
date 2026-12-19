@@ -7,6 +7,8 @@ from mathutils import Vector
 
 folder=Path('Local/M3').resolve()
 root=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources')
+passing='--passing-review' in sys.argv
+comparison=passing or '--comparison-review' in sys.argv
 track_review='--track-review' in sys.argv
 landscape='--landscape-review' in sys.argv
 streets='--streets-review' in sys.argv
@@ -20,7 +22,7 @@ review=match_review or streets or landscape or '--overhead-review' in sys.argv
 review_dir=folder/('Skyline' if skyline else 'Grove' if grove else 'Lots' if lots else 'Homes' if homes else 'Match' if match_review else 'Streets' if streets else 'Landscape' if landscape else 'Overhead')
 if '--baseline' in sys.argv:
     review_dir=review_dir/'before'
-source=review_dir if review else folder/'Track' if track_review else root
+source=folder/"Comparison" if comparison else review_dir if review else folder/'Track' if track_review else root
 pack=(source/'Ofuna.m3pack').read_bytes()
 assert pack[:4]==b'M3A4'
 offset=16+32*int.from_bytes(pack[4:8],'little')
@@ -34,7 +36,7 @@ surface[(surface>=32)&(surface<128)]=0
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
 def render_preview():
-    if track_review or review: return
+    if comparison or track_review or review: return
     if '--traffic-only' not in sys.argv or Path(scene.render.filepath).stem in ('Traffic','FreightTraffic','BridgeTraffic'):
         bpy.ops.render.render(write_still=True)
 
@@ -328,7 +330,20 @@ scene.render.filepath=str(folder/'Ofuna-Throat.png')
 if skyline:
     for camera in bpy.data.cameras:
         camera.clip_end=max(2000,camera.clip_end)
-if finish:
+if comparison:
+    scene.camera=bpy.data.objects['YokosukaWest']
+    for camera in bpy.data.cameras:camera.clip_end=max(2000,camera.clip_end)
+    scene.cycles.samples=24
+    scene.render.filepath=str(source/'YokosukaWest.png')
+    if passing:
+        scene.camera=bpy.data.objects['Traffic']
+        scene.render.filepath=str(folder/'Passing/Traffic.png')
+        bpy.ops.wm.save_as_mainfile(filepath=str(folder/'Passing/Ofuna-Passing.blend'))
+        scene.cycles.samples=5
+        bpy.ops.render.render(write_still=True)
+    else:
+        bpy.ops.wm.save_as_mainfile(filepath=str(source/'Ofuna-Comparison.blend'))
+elif finish:
     target=folder/('Skyline' if skyline else 'Grove' if grove else 'Lots' if lots else 'Homes' if homes else 'Finish')
     target.mkdir(exist_ok=True)
     scene.camera=bpy.data.objects['Estate']

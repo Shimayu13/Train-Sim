@@ -145,6 +145,7 @@ public final class PracticeView: MTKView {
         invalidateFrame()
     }
     private var sky, track, cab: (any MTLRenderPipelineState)?
+    private var viewDepth: (any MTLDepthStencilState)?
     private var depth: (any MTLDepthStencilState)?
     private var queue: (any MTLCommandQueue)?
 
@@ -215,12 +216,15 @@ public final class PracticeView: MTKView {
         test.depthCompareFunction = .less
         test.isDepthWriteEnabled = true
         depth = gpu.makeDepthStencilState(descriptor: test)
+        // Reverse only the camera passes. Shadow-map comparison remains less.
+        test.depthCompareFunction = .greater
+        viewDepth = gpu.makeDepthStencilState(descriptor: test)
         queue = gpu.makeCommandQueue()
         let pack = try OfunaPack(gpu:gpu)
         route = pack
         Self.routeProfiles = pack.profiles
         Self.yokosuka = pack.branch
-        guard depth != nil, queue != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
+        guard viewDepth != nil, depth != nil, queue != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         isPaused = true
         #if os(macOS)
         enableSetNeedsDisplay = true
@@ -353,13 +357,14 @@ public final class PracticeView: MTKView {
                 sceneryPass.colorAttachments[0].storeAction = .store
                 sceneryPass.depthAttachment.texture = pass.depthAttachment.texture
                 sceneryPass.depthAttachment.loadAction = .clear
-                sceneryPass.depthAttachment.clearDepth = 1
+                sceneryPass.depthAttachment.clearDepth = 0
             }
         } else { wetScene = nil }
+        pass.depthAttachment.clearDepth = 0
         guard var encoder = command.makeRenderCommandEncoder(descriptor:sceneryPass) else { return }
         encoder.setFragmentBytes(&worldSun,length:16,index:0)
         encoder.setFragmentTexture(shadowMap,index:1)
-        encoder.setDepthStencilState(depth)
+        encoder.setDepthStencilState(viewDepth)
         var mapping = projection.transform
         // Extend the Mac frustum down across the desk, keeping the top edge fixed.
         mapping.y *= scaleY
@@ -399,7 +404,7 @@ public final class PracticeView: MTKView {
             encoder.endEncoding()
             guard let composite = command.makeRenderCommandEncoder(descriptor:pass) else { return }
             encoder = composite
-            encoder.setDepthStencilState(depth)
+            encoder.setDepthStencilState(viewDepth)
             encoder.setVertexBytes(&camera,length:16,index:0)
             encoder.setVertexBytes(&mapping,length:16,index:2)
             encoder.setFragmentBytes(&skyLight,length:16,index:0)

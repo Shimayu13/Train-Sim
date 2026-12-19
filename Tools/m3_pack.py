@@ -1,7 +1,9 @@
 """Blender 4.4 background conversion, PLATEAU LOD1 + GSI RailCL."""
 import sys,json,struct,ctypes as ct, math
 from pathlib import Path
-import bpy
+compare=any(x in sys.argv for x in ("--o-base","--o-update"))
+corrected="--o-update" in sys.argv
+if not compare:import bpy
 import numpy as np
 sys.path.insert(0,str(Path(__file__).parent))
 from m3_rail import read
@@ -14,10 +16,14 @@ if '--track-only' in sys.argv or '--overhead-only' in sys.argv:
 if '--landscape-only' in sys.argv:
     out=folder/'Landscape'/'Ofuna.m3pack'
     out.parent.mkdir(exist_ok=True)
-dll=ct.CDLL(str(next(Path(bpy.utils.resource_path("LOCAL")).rglob('libextern_draco.dylib'))))
-P,U,S=ct.c_void_p,ct.c_uint32,ct.c_size_t
-for k,ret,args in [('Create',P,[]),('Release',None,[P]),('Decode',ct.c_bool,[P,P,S]),('GetVertexCount',U,[P]),('GetIndexCount',U,[P]),('ReadIndices',ct.c_bool,[P,S]),('CopyIndices',None,[P,P]),('ReadAttribute',ct.c_bool,[P,U,S,ct.c_char_p]),('CopyAttribute',None,[P,U,P])]:
-    func=getattr(dll,'decoder'+k);func.restype=ret;func.argtypes=args
+if compare:
+    out=folder/'Comparison'/('base.m3pack' if not corrected else 'revised.m3pack')
+    out.parent.mkdir(exist_ok=True)
+else:
+    dll=ct.CDLL(str(next(Path(bpy.utils.resource_path("LOCAL")).rglob('libextern_draco.dylib'))))
+    P,U,S=ct.c_void_p,ct.c_uint32,ct.c_size_t
+    for k,ret,args in [('Create',P,[]),('Release',None,[P]),('Decode',ct.c_bool,[P,P,S]),('GetVertexCount',U,[P]),('GetIndexCount',U,[P]),('ReadIndices',ct.c_bool,[P,S]),('CopyIndices',None,[P,P]),('ReadAttribute',ct.c_bool,[P,U,S,ct.c_char_p]),('CopyAttribute',None,[P,U,P])]:
+        func=getattr(dll,'decoder'+k);func.restype=ret;func.argtypes=args
 def decode(path):
     b=path.read_bytes()
     a,h,l,_=struct.unpack_from('<4I',b,12)
@@ -145,7 +151,7 @@ def emit(dst,points,color,kind=0):
     for x,y,z in points:dst.extend(vertex.pack(x,y,z,color|(kind<<24)))
 count=0
 photos={}
-for f in sorted((folder/'north').glob('*.b3dm'))+sorted(folder.glob('14115-*.b3dm'))+sorted((folder/'lod2').glob('*.b3dm')):
+for f in [] if compare else sorted((folder/'north').glob('*.b3dm'))+sorted(folder.glob('14115-*.b3dm'))+sorted((folder/'lod2').glob('*.b3dm')):
     for pos,ids,faces,uv,lod in decode(f):
         xyz=(pos-origin)@axes.T
         north=xyz[:,1]
@@ -239,6 +245,9 @@ tangent=np.gradient(line,axis=0)
 tangent/=np.linalg.norm(tangent,axis=1)[:,None]
 assert np.isfinite(tangent).all()
 def point(x,y,d):
+    if d < -50:
+        a,b=line[0]; e,n=tangent[0]
+        return a+(d+50)*e+x*n,y+profile[0,0],b+(d+50)*n-x*e
     k=d+50
     i=int(k)
     f=k-i
@@ -328,6 +337,12 @@ def bed_path(road):
         return lateral(road,t),elevation(road,t),sample(profile[:,2],t) if road==0 else 0.
     return section
 
+import m3_comparison as correction
+def support(deck,height,s):
+    below=[lateral(r,t) for t in (s-1,s,s+1) for r in active(t)
+           if not (s>1400 and r==up)]
+    correction.portal(beam,deck,height,s,below)
+
 for s in range(-40,5680,4):
     # Continuous weathered ballast across the formation below individual beds.
     def shoulder(t):
@@ -343,7 +358,9 @@ for s in range(-40,5680,4):
         toe[1]-=.65
         toe2[1]-=.65
         quad(ground,point(edge,-.32,s),point(edge2,-.32,s+4),toe2,toe,0x667247,2)
-    if 1880<=s<=2050 and s%32==0:
+    if corrected and s in (1880,1912,1944,1976,2008,2040):
+        support(lateral(up,s),elevation(up,s),s)
+    if not corrected and 1880<=s<=2050 and s%32==0:
         # Straddle the two Tokaido roads and clear the lower overhead portals.
         left,right=outer(s)-4.5,lateral(roads[7],s)+4.5
         for cx in (left,right):
@@ -396,7 +413,7 @@ def wire_span(r,s,b,index):
             quad(casters,p-[.006,0,0],p+[.006,0,0],q+[.006,0,0],q-[.006,0,0],0x484842,STEEL)
         prev=q
 
-poles=supports(line,offsets,profile,lift)
+poles=supports(line,offsets,profile,lift,corrected)
 print('CHECK overhead spans',len(poles)-1,min(np.diff(poles)),max(np.diff(poles)))
 for index,(s,b) in enumerate(zip(poles,poles[1:])):
     left,right=boundary(s)-2.7,lateral(active(s)[-1],s)+2.7
@@ -405,7 +422,13 @@ for index,(s,b) in enumerate(zip(poles,poles[1:])):
         for x in [left,right]:
             overhead.mast(x,s)
         # Leave a gap above climbing decks until the soffit clears the truss.
-        if 480<=s<=850 or (1410<=s<2480 and elevation(up,s)<9.4):
+        if corrected and 1190<=s<1320:
+            # Independent supports after the pair starts to fan out.
+            gap=(lateral(roads[7],s)+lateral(negishi[0],s))/2
+            overhead.mast(gap,s)
+            overhead.portal(left,gap,s)
+            overhead.portal(gap,right,s)
+        elif 480<=s<=850 or (1410<=s<2480 and elevation(up,s)<9.4):
             cx=branch(s) if s<900 else lateral(up,s)
             for x in (cx-2.35,cx+2.35):
                 overhead.mast(x,s,r=.094)
@@ -440,7 +463,13 @@ def island(index,left,right):
         def stripe(side,inset,y,sw,h,col,kind=0):
             beam(x+side*(w/2-inset),y,s,sw,h,finish,col,
                  ex=x2+side*(w2/2-inset),kind=kind)
-        slab(.33,1.52,0xaca9a3 if index<5 else 0x96918a)
+        if corrected:
+            slab(.20,1.26,0x655f56,-.46)
+            slab(.96,.26,0xaca9a3 if index<5 else 0x96918a)
+            if (s-start)%4==0:
+                for side in (-1,1):
+                    beam(x+side*(w/2-.17),.26,s,.24,1.14,s+.32,0x827e75,kind=11)
+        else:slab(.33,1.52,0xaca9a3 if index<5 else 0x96918a)
         for side in (-1,1):
             stripe(side,.12,1.11,.22,.04,0xe6e2db)
             stripe(side,.57,1.11,.36,.045,0xe6ad24)
@@ -498,12 +527,15 @@ def island(index,left,right):
     elif index<4:
         station_detail.decorate(beam,point,quad,casters,section,'大 船','Ofuna',
                                 [-13],3 if index==0 else None,None)
+    if corrected and index<5:station_detail.end_rail(beam,section,end-.27)
     detail.platform(beam,section,start,end,(index*2+1,index*2+2) if index<5 else
                     ((1,2) if index==5 else (3,4)),[(5091,5102),(5171,5268)])
     return section
 
-for i in range(5):
-    island(i,*(roads+negishi)[2*i:2*i+2])
+south=[island(i,*(roads+negishi)[2*i:2*i+2]) for i in range(5)]
+if corrected:
+    correction.ofuna(beam,track,offsets,roads,negishi,south)
+    correction.woods(land,point,vertex,ground,casters)
 # Estimated switchwork, fixed route. Extra timbers only in the gap between roads.
 def link(path,start,end,parent,wired=True):
     for z in range(start,end,2):
@@ -627,7 +659,7 @@ queues=[(5063,4),(5073,5),(5086,4),(5103,3),(5114,4),(5129,5),(5144,3),
 waiting(point,emit,casters,station_sections[0],
         [(side,t+(1 if side<0 else 0),n) for t,n in queues for side in (-1,1)])
 for section in station_sections:
-    station_detail.access(beam,section)
+    station_detail.access(beam,section,corrected)
 beam(4,10,5190,68,5.2,5248,0xb2aaa1,kind=11)
 beam(4,12.8,5189,69,.46,5249,0xd0d2ce)
 for x in range(-28,37,3):
@@ -668,7 +700,7 @@ from m3_traffic import export as export_traffic
 clearance=np.array([point(x,0,t)[::2] for t in range(0,5501,2)
                     for x in [lateral(r,t) for r in active(t)]+([branch(t)] if 322<=t<1320 else [])])
 bridges=build_bridges(point,clearance,quad,casters)
-export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],roads[7],negishi[1],bridges)
+if not compare:export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],roads[7],negishi[1],bridges)
 # Flyover. Leave the through tracks clear below the blue steel spans.
 def level(t):
     return 10.4*ease(t,480,932)
@@ -692,7 +724,9 @@ for z in range(480,1320,4):
     span(0,-.72,4.4,1.05,0x828989)
     for side in (-1,1):
         span(2*side,.38,.18,.92,0x39799e if a>5 else 0x77797b)
-    if z in (1140,1172,1204,1236,1268,1300):
+    if corrected and z in (1140,1172,1204,1236,1260,1280,1300,1316):
+        support(x,a,z)
+    if not corrected and z in (1140,1172,1204,1236,1268,1300):
         # Portal supports for the blue link over the through roads (photo 1).
         right=lateral(negishi[1],z)+5
         for cx in (-24,right):
@@ -700,11 +734,12 @@ for z in range(480,1320,4):
         beam((right-24)/2,8.82,z,right+25,.7,z+1,0x447a9d)
     if z%20==0 and a>1 and z<=1120:
         beam(x,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
+if corrected:correction.divergence(track,beam,lateral,negishi,branch,overhead)
 from m3_wayside import build as build_wayside
-build_wayside(beam,point,emit,casters,lateral,elevation,poles)
+build_wayside(beam,point,emit,casters,lateral,elevation,poles,corrected)
 for x,y,s,w,h,end in columns:
     for t in np.linspace(s,end,5):
-        tracks=[(lateral(r,t),elevation(r,t)) for r in active(t)]
+        tracks=[(lateral(r,max(-40,t)),elevation(r,max(-40,t))) for r in active(t)]
         if 4772<=t<=4826: tracks.append((lead(t),0))
         if -8<=t<=116: tracks.append((west_siding(t),0))
         if 322<=t<1320: tracks.append((branch(t),level(t)))

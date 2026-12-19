@@ -11,12 +11,29 @@ paints={
  '259':(0xe2e5e5,0x33373c,0xd52822,0xbcc1c6),
  '261':(0x123653,0x145780,0xbda878,0x0b2538),
  'engine':(0x264775,0xe2e5dc,0x7394ab,0x254678)}
+# Studio centres in metres, measured away from the Ofuna end of the train.
+CENTRES=(9.82,29.82,49.82,70.07,90.57,110.82,130.82,150.82,170.82,190.82,
+         210.948,230.948,250.948,270.948,290.948)
+IMPORTED=('233-3000','231')
+
+def spacing(series,i):
+    return CENTRES[i]-CENTRES[0] if series in IMPORTED else 20*i
+
 def consist(series,n):
+    from m3_commuter import PROFILES,members
+    if series in PROFILES:
+        yield from members(series,n)
+        return
+    if series in IMPORTED:
+        assert n in (10,15)
+        for i in range(1,n+1):
+            yield f'{series}:10tail' if i==n==10 else f'{series}:{i:02}'
+        return
     units={('257-2000',14):[('257-2000',9),('257-2500',5)],
            ('259',12):[('259',6)]*2}.get((series,n),[(series,n)])
     if n==15:
         main=11 if series.startswith('235') else 10
-        units=[(series,main),(series,n-main)]
+        units=[(series,n-main),(series,main)] if series.startswith("235") else [(series,main),(series,n-main)]
     for code,length in units:
         for i in range(length):
             green=code in ('233-3000','231','235-1000') and length>=10 and i in (3,4)
