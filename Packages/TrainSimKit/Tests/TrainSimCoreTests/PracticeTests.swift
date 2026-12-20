@@ -64,6 +64,7 @@ import Testing
     var missed = run
     for _ in 0..<6000 { missed.advance() }
     #expect(missed.result == .missed)
+    #expect(missed.arrivalTick == nil && missed.arrivalDelta == nil)
     let endTick = missed.tick
     missed.advance()
     #expect(missed.tick == endTick)
@@ -72,9 +73,11 @@ import Testing
     for _ in 0..<3000 where run.remaining > run.speed * run.speed / 2.1 + 8 { run.advance() }
     run.select(-7)
     for _ in 0..<3000 where run.stoppedTicks < 119 { run.advance() }
-    #expect(run.stoppedTicks == 119 && run.result == nil)
+    #expect(run.stoppedTicks == 119 && run.result == nil && run.arrivalTick == nil)
     run.advance()
     #expect(run.result == .arrived(error: run.position - PracticeRun.target))
+    #expect(run.arrivalTick == run.tick - 120)
+    #expect(run.arrivalDelta == SimulationClock.seconds(at:run.tick - 120) - 270)
 }
 
 @Test func profileRates() {
@@ -173,4 +176,58 @@ import Testing
         reference.advance()
         #expect(abs(reference.acceleration-loaded.acceleration - PracticeRun.gravity(gradePermille:3) - 9.80665*0.0012) < 0.000001)
     }
+}
+
+@Test func departureBackdatedAfterHalfMetre() {
+    var run = PracticeRun()
+    run.select(5)
+    while run.speed < 0.1 / 3.6 && run.tick < 120 { run.advance() }
+    let start = run.tick
+    #expect(run.departureTick == nil)
+    while run.position < 0.5 && run.tick < 300 { run.advance() }
+    #expect(run.departureConfirmed && run.departureTick == start)
+    run.select(-8)
+    for _ in 0..<300 { run.advance() }
+    #expect(run.departureTick == start && run.arrivalTick == nil)
+}
+
+@Test func yokosukaScheduleExcludesConfirmation() {
+    var run = PracticeRun(line:.yokosuka,stop:10)
+    for _ in 0..<120 { run.advance() }
+    #expect(run.arrivalTick == 0 && run.arrivalDelta == -300)
+}
+
+@Test func allFormationsFitBothPlatforms() {
+    for profile in TrainProfile.allCases {
+        for formation in Formation.allCases {
+            let cars = formation.cars(profile).count
+            let length = PracticeRun.formationLength(profile: profile, cars: cars)
+            let zone = PracticeRun(profile: profile).arrivalRange(cars: cars)
+            #expect(length <= 316)
+            #expect(zone.contains(0))
+            #expect(5350 - zone.upperBound - length >= 5047.5)
+            #expect(5350 - zone.lowerBound <= 5358.5)
+            if cars == 15 { #expect(!zone.contains(4)) }
+        }
+    }
+}
+
+@Test func formationPowerAndBlending() {
+    for profile in TrainProfile.allCases {
+        for formation in Formation.allCases {
+            let cars = formation.cars(profile)
+            let kw = cars.filter(\.motor).count * 4 * profile.motorKW
+            #expect(profile.powerPerCar(cars.count) == Double(kw) / Double(cars.count))
+            var run = PracticeRun(profile: profile)
+            run.select(5)
+            for _ in 0..<3600 { run.advance(cars: cars.count) }
+            #expect(run.speed * 3.6 > 85 && run.speed * 3.6 <= 120)
+            run.select(-8)
+            for _ in 0..<120 { run.advance(cars: cars.count) }
+            #expect(run.cylinderKPa > 0 && run.cylinderKPa < 300)
+            for _ in 0..<2400 { run.advance(cars: cars.count) }
+            #expect(run.speed == 0 && run.cylinderKPa > 390)
+        }
+    }
+    #expect(TrainProfile.e233.netRate(step: 5, speed: 25) > TrainProfile.e231.netRate(step: 5, speed: 25))
 }

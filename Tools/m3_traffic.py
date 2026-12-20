@@ -15,17 +15,41 @@ def imported(model):
         body=lib[model].tobytes()
     return body
 
+@lru_cache(None)
+def furnished(series,role):
+    from m3_commuter import PROFILES,mesh
+    model=series+':'+role
+    body=mesh(model) if series in PROFILES else imported(model)
+    tris=np.frombuffer(body,'<u4').reshape(-1,3,4)
+    from m3_stock_finish import open_cab_windows
+    tris=open_cab_windows(tris)
+    x=tris.view('<f4')[:,:,0].mean(1)
+    panes=(tris[:,0,3]==0x0e324a4e)&(abs(x)>1.25)
+    # M3V1 suffix consumed by RouteTraffic: seats, fittings, left and right glass.
+    with np.load(Path(__file__).with_name(f'interior_{series}.npz')) as stock:
+        seats=stock[role[:2]+'-0']
+        details=stock[role[:2]+'-1']
+    assert len(seats) and panes.any()
+    # Low two blue bits flag close detail and the double-deck lighting profile.
+    double=int(role[:2]) in ((8,9) if series=='235-1000' else (4,5)) and series not in ('233-1000','233-6000')
+    for layer in (seats,details):
+        layer[:,3]&=0xfffffffc
+        if double:layer[:,3]|=2
+    details[:,3]|=1
+    return b''.join(a.tobytes() for a in (tris[~panes],seats,details,
+                                         tris[panes&(x<0)],tris[panes&(x>0)]))
+
 def vehicle(model):
     from m3_stock import IMPORTED
     series,_,role=model.partition(':')
-    from m3_commuter import PROFILES,mesh
+    from m3_commuter import PROFILES
     if series in PROFILES:
         role={'front':'01','coach':'02','motor':'03','green':'08',
               'rear':f'{len(PROFILES[series][0]):02}'}.get(role,role)
-        return mesh(series+':'+role)
+        return furnished(series,role)
     if series in IMPORTED:
         role={'front':'01','rear':'10','green':'04','coach':'02','motor':'03'}.get(role,role)
-        return imported(series+':'+role)
+        return furnished(series,role)
     verts=[]
     def box(x,y,z,w,h,d,color,kind=0):
         corners=[(x+i*w/2,y+j*h/2,z+k*d/2) for k in (-1,1) for j in (-1,1) for i in (-1,1)]

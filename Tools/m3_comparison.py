@@ -20,12 +20,13 @@ def portal(beam,deck,height,s,roads):
     beam((l+r)/2,height-1.61,s-.72,r-l+1.65,.84,s+.72,0x447a9d)
     print('PORTAL',s,round(deck,2),round(l,2),round(r,2))
 
-def ofuna(beam,track,offsets,roads,negishi,sections):
+def ofuna(beam,track,offsets,roads,negishi,sections,m4=False):
+    rear=-316 if m4 else -120
     # Projected stair feet for OSM ways 153480435,433,441,440,443 and opposite flights.
-    beam(24,-.6,-120,80,.56,-40,0x817766,kind=10)
+    beam(24,-.6,rear,80,.56,-40,0x817766,kind=10)
     for j,section in enumerate(sections):
         cx,w=section(-40)
-        for s in range(-120,-40,4):
+        for s in range(rear,-40,4):
             beam(cx,.33,s,w,1.52,s+4,0xaca9a3,kind=11)
             for side in (-1,1):
                 beam(cx+side*(w/2-.56),1.112,s,.36,.045,s+4,0xe6ad24)
@@ -33,7 +34,7 @@ def ofuna(beam,track,offsets,roads,negishi,sections):
                 beam(cx+side*(w/2-.65),4.78,s,1.45,.18,s+4,0xc1c6c1)
             if s%12==0 and s not in (-108,-96,-84,-72):
                 beam(cx,2.91,s,.33,3.62,s+.35,0xc3c1b8)
-            if s>=-64:beam(cx,4.78,s,w-2.7,.18,s+4,0xc1c6c1)
+            if s>=-64 or (m4 and s< -112):beam(cx,4.78,s,w-2.7,.18,s+4,0xc1c6c1)
         for foot,end in [((-65,-65,-66,-66,-66)[j],(-78,-79,-79,-79,-80)[j]),
                          ((-107,-109,-111,-110,-109)[j],(-95,-96,-96,-94,-95)[j])]:
             for i in range(40):
@@ -49,11 +50,11 @@ def ofuna(beam,track,offsets,roads,negishi,sections):
     for r in roads+negishi:
         x=float(offsets[r][10])
         path=lambda t:(x,0.,0.)
-        for s in range(-120,-40,4):
+        for s in range(rear,-40,4):
             track.rails(path,s,s+4)
             track.bed(path,s,s+4)
             for k in range(6):track.sleeper(path,s+k*2/3)
-        beam(x,5.36,-120,.025,.025,-40,0x353433)
+        beam(x,5.36,rear,.025,.025,-40,0x353433)
 
 def woods(land,point,vertex,ground,casters):
     # GSI DEM5A right-hand slope. Leave the low-lying residential strip open.

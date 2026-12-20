@@ -19,7 +19,7 @@ def sample(a,s):
     i=int(u)
     return a[i]+(u-i)*(a[i+1]-a[i])
 
-def alignment(line):
+def alignment(line,stations=True):
     d=np.arange(len(line))-50
     def ramp(a,b):
         t=np.clip((d-a)/(b-a),0,1)
@@ -30,6 +30,9 @@ def alignment(line):
             y+=(z-x)*ramp(a,b)
         return y
     osm=survey(line)
+    if stations:
+        from m4_stations import taper
+        taper(osm)
     def measured(name):
         return smooth(osm[name]-osm['main'],81)
     def blend(a,b,t):

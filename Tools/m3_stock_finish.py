@@ -74,3 +74,60 @@ def finish_commuter(data,series,number):
         # Dedicated colour identifies the dot fade on the front only.
         data=split_paint(data,(c==0xfff3d4)&(abs(z)>9.35),1.96,0xf3e4be,0x12191f)
     return data
+
+def open_cab_windows(tris):
+    """Cut the solid backing of flush-mounted side panes, in car coordinates."""
+    xyz=tris.view('<f4')[:,:,:3]
+    x=xyz[:,:,0].mean(1)
+    color=tris[:,0,3]
+    flush=(color==0x0e324a4e)&(abs(x)>1.46)
+    if not flush.any():return tris
+    # Group contiguous projected glass triangles separately on each side.
+    holes=[]
+    for side in (-1,1):
+        group=[]
+        for t in sorted(xyz[flush&(side*x>0)],key=lambda t:t[:,2].min()):
+            y,z=t[:,1:].T
+            if not group or z.min()>group[-1][3]+.01:
+                group.append([y.min(),y.max(),z.min(),z.max()])
+            else:
+                g=group[-1]
+                g[0]=min(g[0],y.min())
+                g[1]=max(g[1],y.max())
+                g[3]=max(g[3],z.max())
+        for bottom,top,left,right in group:
+            if right-left<.2 or top-bottom<.3:continue
+            h=(top-bottom)/2-.008
+            w=(right-left)/2-.008
+            # Inset the aperture within the rubber seal, including rounded corners.
+            planes=[(1,0,h),(-1,0,h),(0,1,w),(0,-1,w)]
+            planes.extend((a,b,h+w-.035) for a in (-1,1) for b in (-1,1))
+            holes.append((side,(bottom+top)/2,(left+right)/2,h,w,planes))
+
+    back=np.isin(color,[0x0daeb1b4,0x0da3a29f,0x0d9b9c9b,0x181d22])&(abs(x)>1.45)
+    unchanged=tris[~back]
+    mesh=tris[back]
+    for side,cy,cz,h,w,planes in holes:
+        v=mesh.view('<f4')[:,:,:3]
+        y,z=v[:,:,1],v[:,:,2]
+        cut=((v[:,:,0]*side).min(1)>1.445)&(y.max(1)>cy-h)&(y.min(1)<cy+h)&(z.max(1)>cz-w)&(z.min(1)<cz+w)
+        extra=[]
+        for tri,ink in zip(v[cut],mesh[cut,0,3]):
+            poly=list(tri)
+            for a,b,limit in planes:
+                if len(poly)<3:break
+                inside,outside=[],[]
+                d=[a*(p[1]-cy)+b*(p[2]-cz)-limit for p in poly]
+                for i,p in enumerate(poly):
+                    if (d[i]>0)!=(d[i-1]>0):
+                        point=p+(poly[i-1]-p)*(d[i]/(d[i]-d[i-1]))
+                        inside.append(point)
+                        outside.append(point)
+                    (outside if d[i]>0 else inside).append(p)
+                for j in range(2,len(outside)):
+                    extra.append([(px,py,pz,ink) for px,py,pz in (outside[0],outside[j-1],outside[j])])
+                poly=inside
+        new=np.asarray(extra,dtype='<f4').reshape(-1,3,4)
+        if extra:new.view('<u4')[:,:,3]=np.asarray(extra)[:,:,3].astype('<u4')
+        mesh=np.concatenate([mesh[~cut],new.view('<u4')])
+    return np.concatenate([unchanged,mesh])

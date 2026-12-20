@@ -1,6 +1,83 @@
 import MetalKit
+import Accelerate
 import TrainSimCore
 import TrainSimViewModel3D
+
+// Keep every triangle intersecting a pass, including off-camera shadow casters.
+// Units are metres. Each slab is a pair of parallel clipping planes.
+private struct PassBounds {
+    typealias V = SIMD3<Float>
+    #if DEBUG
+    static let unclipped = ProcessInfo.processInfo.environment["M3_UNCLIPPED"] == "1"
+    #endif
+    let origin: V
+    let u, v: V
+    let width: Float
+    let forwardOnly: Bool
+
+    func intersects(_ center: V, _ radius: V) -> Bool {
+        #if DEBUG
+        if Self.unclipped { return true }
+        #endif
+        let delta = center - origin
+        let x = simd_dot(delta,u)
+        let extent = simd_dot(simd_abs(u),radius)
+        if forwardOnly { return x + extent >= -0.1 }
+        return abs(x) <= width + extent &&
+            abs(simd_dot(delta,v)) <= width + simd_dot(simd_abs(v),radius)
+    }
+
+    func includes(_ car: RouteTraffic.Instance) -> Bool {
+        let p = car.transform.columns.3
+        return intersects(V(p.x,p.y,p.z), V(repeating:12))
+    }
+
+    static func corridor(_ center: SIMD4<Float>, _ sun: SIMD4<Float>) -> Self {
+        let light = V(sun.x,sun.z,sun.y)
+        let u = simd_normalize(simd_cross(V(0,1,0),light))
+        // corridorSpace snaps to the nearest shadow texel.
+        return Self(origin:V(center.x,center.y,center.z),u:u,v:simd_cross(light,u),
+                    width:96.5,forwardOnly:false)
+    }
+
+    static func cab(_ pose: SIMD4<Float>, _ profile: SIMD4<Float>, sun: SIMD4<Float>? = nil) -> Self {
+        let origin = V(pose.x,profile.x,pose.y)
+        let right = V(pose.w,0,-pose.z)
+        let forward = V(pose.z,0,pose.w)
+        let up = V(0,1,0)
+        let f = (forward + profile.y*up)/sqrt(1+profile.y*profile.y)
+        guard let sun else {
+            return Self(origin:origin,u:f,v:.zero,width:0,forwardOnly:true)
+        }
+        // Transpose of relativePoint followed by the axis swap in exteriorVertex.
+        let vertical = (up-profile.y*forward)/sqrt(1+profile.y*profile.y)
+        let scale = sqrt(1+profile.z*profile.z)
+        let r = (right+profile.z*vertical)/scale
+        let h = (vertical-profile.z*right)/scale
+        func world(_ a: V) -> V { r*a.x + f*a.y + h*a.z }
+        let light = V(sun.x,sun.y,sun.z)
+        let u = simd_normalize(simd_cross(light,V(0,0,1)))
+        // Allow for the cab origin offset in lightSpace and camera roll.
+        return Self(origin:origin,u:world(u),v:world(simd_cross(u,light)),width:5,forwardOnly:false)
+    }
+}
+
+private struct RouteBlock {
+    let range: Range<Int>
+    let center, radius: SIMD3<Float>
+
+    init(_ vertices: UnsafePointer<Float>, _ range: Range<Int>) {
+        self.range = range
+        var lo = SIMD3<Float>.zero, hi = SIMD3<Float>.zero
+        for axis in 0..<3 {
+            let p = vertices.advanced(by:range.lowerBound*4+axis)
+            vDSP_minv(p,4,&lo[axis],vDSP_Length(range.count))
+            vDSP_maxv(p,4,&hi[axis],vDSP_Length(range.count))
+        }
+        center = (lo+hi)*0.5
+        radius = (hi-lo)*0.5 + SIMD3<Float>(repeating:0.1) // passenger sway
+    }
+}
 
 // East, north and unit forward vector at one-metre intervals, starting at -50 m.
 private struct OfunaPack {
@@ -11,13 +88,23 @@ private struct OfunaPack {
     let photos: [any MTLTexture]
     let mesh: any MTLBuffer
     let count, casterCount: Int
-    let starts: [Int]
-    func visible(_ meters: Float, shadows: Bool) -> Range<Int> {
+    let blocks: [[RouteBlock]]
+    func draw(_ encoder: MTLRenderCommandEncoder, _ meters: Float, shadows: Bool, bounds: PassBounds) {
         let i = max(0,min(57,Int(meters/100)))
         let base = shadows ? 0 : 59
         // Distant terrain lives in the non-casting stream. Keep shadow draws local.
         let ahead = shadows ? 8 : 11
-        return starts[base+max(0,i-4)]..<starts[base+min(58,i+ahead)]
+        var start = 0, end = 0
+        for section in blocks[(base+max(0,i-4))..<(base+min(58,i+ahead))] {
+            for block in section where bounds.intersects(block.center,block.radius) {
+                if end != block.range.lowerBound {
+                    if end > start { encoder.drawPrimitives(type:.triangle,vertexStart:start,vertexCount:end-start) }
+                    start = block.range.lowerBound
+                }
+                end = block.range.upperBound
+            }
+        }
+        if end > start { encoder.drawPrimitives(type:.triangle,vertexStart:start,vertexCount:end-start) }
     }
 
     init(gpu: any MTLDevice) throws {
@@ -42,7 +129,14 @@ private struct OfunaPack {
               zip(table,table.dropFirst()).allSatisfy({$0 <= $1}) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        starts = table
+        blocks = data.withUnsafeBytes { raw in
+            let vertices = raw.baseAddress!.advanced(by:offset).assumingMemoryBound(to:Float.self)
+            return zip(table,table.dropFirst()).map { first, last in
+                stride(from:first,to:last,by:12288).map { start in
+                    RouteBlock(vertices,start..<min(start+12288,last))
+                }
+            }
+        }
         points = data.withUnsafeBytes { raw in
             (0..<n).map { raw.loadUnaligned(fromByteOffset:16+16*$0,as:SIMD4<Float>.self) }
         }
@@ -93,6 +187,7 @@ public final class PracticeView: MTKView {
     // The Mac simulation uses the same immutable metre samples as the renderer.
     public private(set) static var routeProfiles: [SIMD4<Float>] = []
     public private(set) static var yokosuka: BranchPath?
+    public private(set) var passingLevels = SIMD2<Float>.zero
     public var line: PracticeLine = .tokaido {
         didSet {
             if line != oldValue {
@@ -144,7 +239,7 @@ public final class PracticeView: MTKView {
         }
         invalidateFrame()
     }
-    private var sky, track, cab: (any MTLRenderPipelineState)?
+    private var sky, track, glazing, cab: (any MTLRenderPipelineState)?
     private var viewDepth: (any MTLDepthStencilState)?
     private var depth: (any MTLDepthStencilState)?
     private var queue: (any MTLCommandQueue)?
@@ -185,6 +280,11 @@ public final class PracticeView: MTKView {
         track = try pipeline("track")
         cab = try pipeline("cab")
         glass = try pipeline("glass")
+        descriptor.colorAttachments[0].isBlendingEnabled = true
+        descriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        glazing = try pipeline("track")
         let shadow = MTLRenderPipelineDescriptor()
         shadow.depthAttachmentPixelFormat = .depth32Float
         shadow.vertexFunction = library.makeFunction(name:"sunVertex")
@@ -256,7 +356,7 @@ public final class PracticeView: MTKView {
     }
 
     public override func draw(_ rect: CGRect) {
-        guard let route, let sky, let track, let command = queue?.makeCommandBuffer(),
+        guard let route, let sky, let track, let glazing, let command = queue?.makeCommandBuffer(),
               let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
               let corridorMap, let corridorPipeline, let shadowMap, let exteriorMap, let exteriorPipeline else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -279,6 +379,16 @@ public final class PracticeView: MTKView {
         skyLight = shadowSun
         var crowd = SIMD2<Float>(Float(glassClock?(now) ?? now), crowdLimit)
         let vehicles = route.traffic.visible(at:glassClock?(now) ?? now, eye:SIMD2(pose.x,pose.y), line:line)
+        // Pan in the driver's frame, independent of the other car's orientation.
+        var levels = SIMD2<Float>.zero
+        for car in vehicles where car.isTrain && car.distance < 60 {
+            let c = car.transform.columns.3
+            let side = simd_dot(SIMD2(c.x-pose.x,c.z-pose.y),right)
+            let distance = hypot(car.distance,c.y-profile.x)
+            let level = max(0,1-distance/60) * min(1,9/max(1,distance))
+            levels[side < 0 ? 0 : 1] += level * level
+        }
+        passingLevels = simd_min(SIMD2(repeating:1),SIMD2(sqrt(levels.x),sqrt(levels.y)))
         var identity = matrix_identity_float4x4
         var worldSun = sun
         var center = SIMD4(pose.x+forward.x*42,profile.x+3,pose.y+forward.y*42,Float(corridorMap.width))
@@ -298,9 +408,9 @@ public final class PracticeView: MTKView {
                 light.setVertexBytes(&pose,length:16,index:3)
                 light.setVertexBytes(&profile,length:16,index:5)
                 light.setVertexBytes(&identity,length:64,index:7)
-                let range = route.visible(z,shadows:true)
-                light.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
-                RouteTraffic.draw(vehicles,light)
+                let bounds = PassBounds.cab(pose,profile,sun:skyLight)
+                route.draw(light,z,shadows:true,bounds:bounds)
+                RouteTraffic.draw(vehicles.filter(bounds.includes),light)
             }
             light.endEncoding()
             let terrain = MTLRenderPassDescriptor()
@@ -317,9 +427,9 @@ public final class PracticeView: MTKView {
                 caster.setVertexBytes(&center,length:16,index:3)
                 caster.setVertexBytes(&crowd,length:8,index:6)
                 caster.setVertexBytes(&identity,length:64,index:7)
-                let range = route.visible(z,shadows:true)
-                caster.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
-                RouteTraffic.draw(vehicles,caster)
+                let bounds = PassBounds.corridor(center,worldSun)
+                route.draw(caster,z,shadows:true,bounds:bounds)
+                RouteTraffic.draw(vehicles.filter(bounds.includes),caster)
             }
             caster.endEncoding()
             lastShadowZ = vehicles.isEmpty ? z : nil
@@ -395,11 +505,11 @@ public final class PracticeView: MTKView {
         encoder.setVertexBytes(&pose,length:16,index:4)
         encoder.setVertexBytes(&profile,length:16,index:5)
         encoder.setVertexBytes(&identity,length:64,index:7)
+        let cameraBounds = PassBounds.cab(pose,profile)
         for shadows in [true,false] {
-            let range = route.visible(z,shadows:shadows)
-            encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
+            route.draw(encoder,z,shadows:shadows,bounds:cameraBounds)
         }
-        RouteTraffic.draw(vehicles,encoder)
+        RouteTraffic.drawVisible(vehicles.filter(cameraBounds.includes),encoder,glazing:glazing)
         if let glass, let wetScene {
             encoder.endEncoding()
             guard let composite = command.makeRenderCommandEncoder(descriptor:pass) else { return }
@@ -427,6 +537,19 @@ public final class PracticeView: MTKView {
                                           indexBuffer:mesh.data,indexBufferOffset:mesh.indexOffset)
         }
         encoder.endEncoding()
+        if measureFrames {
+            let distance = meters, cars = vehicles.count, size = drawableSize
+            #if os(macOS)
+            drawable.addPresentedHandler { frame in
+                let row = "present \(frame.presentedTime) \(distance) \(cars) \(size.width) \(size.height)\n"
+                FileHandle.standardError.write(Data(row.utf8))
+            }
+            #endif
+            command.addCompletedHandler { cmd in
+                let row = "gpu \(distance) \((cmd.gpuEndTime-cmd.gpuStartTime)*1000) \(cmd.gpuEndTime)\n"
+                FileHandle.standardError.write(Data(row.utf8))
+            }
+        }
         command.present(drawable)
         command.commit()
     }

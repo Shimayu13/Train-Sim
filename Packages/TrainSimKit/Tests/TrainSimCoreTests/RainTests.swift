@@ -60,3 +60,164 @@ import Testing
     #expect(frame.position == 5350.125 && frame.speed == 12.5)
     #expect(frame.step == -7 && frame.series == 2 && frame.rain)
 }
+
+@Test func stereoTrafficAndMute() {
+    let mix = RunningMix()
+    mix.set(meters:5061,speed:24,step:-5,series:1,rain:false,effort:-0.75,
+            branch:true,passing:SIMD2(1,0))
+    var frame = mix.read()
+    #expect(frame.branch && frame.enabled && !frame.rain && frame.effort == -0.75)
+    #expect(frame.passing == SIMD2(1,0))
+    var voice = RunningVoice()
+    var energy = SIMD2<Float>.zero
+    for block in 0..<60 {
+        frame.position += 0.4
+        if block == 45 { frame.enabled = false }
+        let inc = voice.block(frame,frames:800)
+        for _ in 0..<800 {
+            _ = voice.sample(frame,increment:inc)
+            energy += voice.stereo * voice.stereo
+        }
+    }
+    #expect(energy.x > energy.y * 1.3 && energy.y > 0)
+    #expect(abs(voice.stereo.x)+abs(voice.stereo.y) < 0.00001)
+}
+
+@Test func powerAndBridgeChangeSound() {
+    func trace(_ position: Double, _ effort: Float, _ series: Int, _ branch: Bool) -> [Float] {
+        var voice = RunningVoice()
+        let frame = RunningFrame(position:position,speed:18,step:5,series:series,rain:false,
+                                 effort:effort,branch:branch,enabled:true)
+        let inc = voice.block(frame,frames:8192)
+        return (0..<8192).map { _ in voice.sample(frame,increment:inc) }
+    }
+    let coast = trace(1800,0,0,false)
+    #expect(coast != trace(1800,0,0,true))
+    #expect(coast != trace(5065,0,0,false))
+    let powered = (0...2).map { trace(1800,0.5,$0,false) }
+    #expect(Set(powered).count == 3 && !powered.contains(coast))
+}
+
+@Test func e233CurveAndSwitches() {
+    let mix = RunningMix()
+    mix.set(meters:130,speed:25,step:0,series:0,rain:true,curvature:-0.003)
+    var frame = mix.read()
+    #expect(frame.curvature == -0.003 && frame.rain && frame.speed == 25)
+    var left = CommuterAudio(), right = CommuterAudio(), straight = CommuterAudio()
+    var energy:Float = 0
+    for _ in 0..<48000 {
+        let a = left.curve(speed:20,curvature:-0.003,noise:0)
+        let b = right.curve(speed:20,curvature:0.003,noise:0)
+        energy += a.x*a.x
+        if a.x != b.x || a.y != -b.y || straight.curve(speed:20,curvature:0,noise:0) != .zero {
+            Issue.record("Incorrect curve pan"); return
+        }
+    }
+    #expect(energy > 0)
+    var voice = RunningVoice()
+    for i in 0...50 {
+        frame.position = 130 + Double(i)*0.5
+        let inc = voice.block(frame,frames:960)
+        for _ in 0..<960 { _ = voice.sample(frame,increment:inc) }
+    }
+    #expect(voice.commuter.frogs == 4)
+    frame.position = 0
+    _ = voice.block(frame,frames:960)
+    #expect(voice.commuter.frogs == 0)
+}
+
+@Test func e235YokosukaSound() {
+    let mix = RunningMix()
+    var voice = RunningVoice()
+    for i in 0...50 {
+        mix.set(meters:260+Double(i)*0.5,speed:25,step:0,series:1,rain:false,
+                branch:true,curvature:0.0025)
+        let frame = mix.read()
+        #expect(frame.curvature == 0.0025 && frame.branch && frame.speed == 25)
+        let increment = voice.block(frame,frames:960)
+        for _ in 0..<960 { _ = voice.sample(frame,increment:increment) }
+    }
+    #expect(voice.commuter.frogs == 4 && voice.events == 4)
+    #expect(voice.commuter.yokosukaStock)
+    mix.set(meters:0,speed:0,step:0,series:0,rain:false)
+    _ = voice.block(mix.read(),frames:800)
+    #expect(!voice.commuter.yokosukaStock && voice.commuter.frogs == 0)
+}
+
+@Test func steadyCoastingNoiseIsBandLimited() {
+    // Isolate continuous wheel and wind noise between impacts, away from stations.
+    for series in 0...2 {
+        var voice = RunningVoice()
+        let frame = RunningFrame(position:3200,speed:28,step:0,series:series,rain:false,enabled:true)
+        let increment = voice.block(frame,frames:48000)
+        var previous = SIMD2<Float>.zero
+        var energy = SIMD2<Float>.zero
+        var difference = SIMD2<Float>.zero
+        for i in 0..<48000 {
+            _ = voice.sample(frame,increment:increment)
+            let pair = voice.stereo
+            if i >= 4800 {
+                let delta = pair - previous
+                energy += pair * pair
+                difference += delta * delta
+            }
+            previous = pair
+        }
+        for c in 0...1 {
+            #expect(energy[c] > 1)
+            #expect(difference[c] < 0.04 * energy[c])
+        }
+    }
+}
+
+@Test func suburbanDriveAndTurnout() {
+    #expect(CommuterAudio.carrierHz(series:2,hz:2) == 1050)
+    #expect(CommuterAudio.carrierHz(series:2,hz:25) == 1050)
+    #expect(CommuterAudio.carrierHz(series:2,hz:50) == 810)
+    #expect(CommuterAudio.carrierHz(series:0,hz:41) == 1760)
+    #expect(CommuterAudio.carrierHz(series:1,hz:60) == 1200)
+    let mix = RunningMix()
+    var voice = RunningVoice()
+    for tick in 0...50 {
+        mix.set(meters:130+Double(tick)*0.5,speed:25,step:5,series:2,rain:false,curvature:-0.002)
+        let frame = mix.read()
+        #expect(frame.speed == 25 && frame.curvature == -0.002)
+        let inc = voice.block(frame,frames:960)
+        for _ in 0..<960 { _ = voice.sample(frame,increment:inc) }
+    }
+    #expect(voice.commuter.series == 2 && voice.commuter.frogs == 4)
+}
+
+@Test func brakingContoursAndStop() {
+    #expect(CommuterAudio.brakingCarrier(series:2,kmh:34) == 700)
+    #expect(CommuterAudio.brakingCarrier(series:2,kmh:12) == 1050)
+    #expect(CommuterAudio.brakingCarrier(series:0,kmh:14) == 1000)
+    #expect(CommuterAudio.brakingCarrier(series:0,kmh:3) < 500)
+    #expect(CommuterAudio.brakingCarrier(series:1,kmh:30) == 1200)
+    for series in 0...2 {
+        var voice = RunningVoice()
+        let frame = RunningFrame(position:3000,speed:0,step:-4,series:series,rain:false,effort:-0.55,enabled:true)
+        let inc = voice.block(frame,frames:800)
+        var peak:Float = 0
+        for _ in 0..<24000 { peak = max(peak,abs(voice.sample(frame,increment:inc))) }
+        #expect(peak < 0.01)
+    }
+}
+
+@Test func crossingReboundAndDecay() {
+    for series in 0...2 {
+        var joint = CommuterAudio(series:series)
+        var crossing = CommuterAudio(series:series)
+        joint.strike(at:100,strength:1,rear:false,frog:false)
+        crossing.strike(at:132,strength:1,rear:false,frog:true,speed:15)
+        var ordinary:Float = 0, turnout:Float = 0, tail:Float = 0
+        for i in 0..<24000 {
+            let a = joint.joints(noise:0), b = crossing.joints(noise:0)
+            ordinary += a*a
+            turnout += b*b
+            if i >= 22000 { tail += b*b }
+        }
+        #expect(turnout > ordinary && tail < 0.001)
+        #expect(crossing.frogs == 1 && joint.frogs == 0)
+    }
+}

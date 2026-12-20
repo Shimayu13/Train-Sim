@@ -11,6 +11,9 @@ descriptor.vertexFunction = lib.makeFunction(name:"trackVertex")
 descriptor.fragmentFunction = lib.makeFunction(name:"trackFragment")
 descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
 descriptor.depthAttachmentPixelFormat = .depth32Float
+descriptor.colorAttachments[0].isBlendingEnabled = true
+descriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
 let pipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
 let queue = gpu.makeCommandQueue()!
 let test = MTLDepthStencilDescriptor()
@@ -28,6 +31,8 @@ let color = texture(.bgra8Unorm), depth = texture(.depth32Float)
 let shadow = texture(.depth32Float), dummy = texture(.bgra8Unorm)
 typealias V = SIMD4<Float>
 for name in CommandLine.arguments.dropFirst(2) {
+    let night = name.contains("night")
+    let close = name.contains("close")
     let data = try Data(contentsOf:folder.appendingPathComponent(name+".mesh"))
     let mesh = data.withUnsafeBytes { gpu.makeBuffer(bytes:$0.baseAddress!,length:data.count)! }
     let cmd = queue.makeCommandBuffer()!
@@ -41,7 +46,7 @@ for name in CommandLine.arguments.dropFirst(2) {
     pass.colorAttachments[0].texture = color
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].storeAction = .store
-    pass.colorAttachments[0].clearColor = MTLClearColorMake(0.65,0.73,0.81,1)
+    pass.colorAttachments[0].clearColor = night ? MTLClearColorMake(0.04,0.07,0.12,1) : MTLClearColorMake(0.65,0.73,0.81,1)
     pass.depthAttachment.texture = depth
     pass.depthAttachment.loadAction = .clear
     pass.depthAttachment.clearDepth = 0
@@ -50,16 +55,16 @@ for name in CommandLine.arguments.dropFirst(2) {
     e.setDepthStencilState(state)
     e.setVertexBuffer(mesh,offset:0,index:1)
     let cab = name.contains("cab")
-    let angle: Float = cab ? 2.77 : 1.29
+    let angle: Float = cab ? 2.77 : (close ? 1.47 : 1.29)
     let c = cos(angle), s = sin(angle)
     var model = simd_float4x4(columns:(V(c,0,-s,0),V(0,1,0,0),V(s,0,c,0),
-        V(cab ? -9.7*s : 0,0,4000+(cab ? 7-9.7*c : 14),1)))
+        V(cab ? -9.7*s : 0,0,4000+(cab ? 7-9.7*c : (close ? 5.5 : 14)),1)))
     e.setVertexBytes(&model,length:64,index:7)
     let scale: Float = cab ? 0.71 : 0.73
     for (slot,var value) in [(0,V(0,2.15,0,Float(w)/Float(h))),(2,V(scale,scale,0,-0.12)),(4,V(0,4000,0,1)),(5,V.zero),(6,V.zero)] {
         e.setVertexBytes(&value,length:16,index:slot)
     }
-    var sun = V(0.8,-0.48,0.36,0), center = V(0,2,4000,1500)
+    var sun = V(0.8,-0.48,night ? -0.45 : 0.36,0), center = V(0,2,4000,1500)
     e.setFragmentBytes(&sun,length:16,index:0)
     e.setFragmentBytes(&center,length:16,index:3)
     for j in 4...13 { e.setFragmentTexture(j == 8 ? shadow : dummy,index:j) }

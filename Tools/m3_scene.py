@@ -8,7 +8,8 @@ from mathutils import Vector
 folder=Path('Local/M3').resolve()
 root=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources')
 passing='--passing-review' in sys.argv
-comparison=passing or '--comparison-review' in sys.argv
+m4='--m4-review' in sys.argv
+comparison=m4 or passing or '--comparison-review' in sys.argv
 track_review='--track-review' in sys.argv
 landscape='--landscape-review' in sys.argv
 streets='--streets-review' in sys.argv
@@ -22,7 +23,7 @@ review=match_review or streets or landscape or '--overhead-review' in sys.argv
 review_dir=folder/('Skyline' if skyline else 'Grove' if grove else 'Lots' if lots else 'Homes' if homes else 'Match' if match_review else 'Streets' if streets else 'Landscape' if landscape else 'Overhead')
 if '--baseline' in sys.argv:
     review_dir=review_dir/'before'
-source=folder/"Comparison" if comparison else review_dir if review else folder/'Track' if track_review else root
+source=folder/'M4' if m4 else folder/"Comparison" if comparison else review_dir if review else folder/'Track' if track_review else root
 pack=(source/'Ofuna.m3pack').read_bytes()
 assert pack[:4]==b'M3A4'
 offset=16+32*int.from_bytes(pack[4:8],'little')
@@ -215,7 +216,7 @@ if not review and not track_review:
     from m3_weathering import apply
     apply(scene)
 from m3_daylight import illuminate
-illuminate(scene)
+illuminate(scene,photographic=not m4)
 bpy.ops.object.camera_add(location=(130,-90,95))
 cam=bpy.context.object
 cam.rotation_euler=(Vector((42,60,7))-cam.location).to_track_quat('-Z','Y').to_euler()

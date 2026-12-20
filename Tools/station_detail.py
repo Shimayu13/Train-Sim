@@ -125,13 +125,14 @@ def decorate(beam,point,quad,casters,section,station,roman,signs,board,amenities
     beam(x+.31,1.84,t-.045,.21,.26,t,0x424a4b)
 
 
-def access(beam,section,corrected=True):
+def access(beam,section,corrected=True,m4=False):
     # Both flights terminate at the underside of the bridge concourse.
     flights=((5174,1,False),(5264,-1,True))
     if corrected:
         # Keep the two landings flush with the concourse edges. Opposite island
         # has a different centreline and useable width at each tread.
         flights=((5172,1,False),(5265,-1,True))
+    if m4: flights=flights[:1]
     for start,direction,escalator in flights:
         run=abs((5190 if direction>0 else 5248)-start)/40
         width=1.46 if escalator else 2.48

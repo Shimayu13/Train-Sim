@@ -8,9 +8,31 @@ struct RouteTraffic {
         let start, speed, period, offset: Double
         var reversedBody = false
     }
+    // Furnished meshes end with material 20 (low bit marks close details),
+    // then the two banks of passenger glazing. Other vehicles have no suffix.
+    struct Layout {
+        let shell, seats, panes, right: Int
+        init(_ mesh: MTLBuffer, _ count: Int) {
+            let words = mesh.contents().assumingMemoryBound(to: UInt32.self)
+            var end = count
+            while end >= 3 && words[4*end-1] == 0x0e324a4e && Float(bitPattern: words[4*end-4]) > 0 { end -= 3 }
+            right = end
+            while end >= 3 && words[4*end-1] == 0x0e324a4e { end -= 3 }
+            panes = end
+            while end >= 3 && (words[4*end-1] & 0xff000001) == 0x14000001 { end -= 3 }
+            seats = end
+            while end >= 3 && words[4*end-1] >> 24 == 20 { end -= 3 }
+            shell = end
+        }
+    }
+    private var layouts = [Layout]()
     struct Instance {
         let mesh: MTLBuffer
         let count: Int
+        let layout: Layout
+        let distance: Float
+        let isTrain: Bool
+        let fromRight: Bool
         var transform: simd_float4x4
     }
     private var paths = [[SIMD3<Float>]]()
@@ -96,6 +118,7 @@ struct RouteTraffic {
         }
         parallel[.tokaido] = try parallelTrain(2,11,branch.points,branch.profiles,20)
         parallel[.yokosuka] = try parallelTrain(0,10,main,heights,23)
+        layouts = meshes.map { Layout($0.0,$0.1) }
     }
 
     func visible(at time: Double, eye: SIMD2<Float>, line: PracticeLine) -> [Instance] {
@@ -119,7 +142,9 @@ struct RouteTraffic {
             let up = simd_cross(front,right)
             let matrix = simd_float4x4(columns:(SIMD4(right,0),SIMD4(up,0),SIMD4(front,0),SIMD4(center,1)))
             let (mesh,count) = meshes[r.model]
-            return Instance(mesh:mesh,count:count,transform:matrix)
+            let delta = eye - SIMD2(center.x,center.z)
+            return Instance(mesh:mesh,count:count,layout:layouts[r.model],distance:simd_length(delta),
+                            isTrain:path.count > 1000, fromRight:simd_dot(delta,SIMD2(right.x,right.z)) > 0,transform:matrix)
         }
         return runs.compactMap(instance) + (parallel[line] ?? []).compactMap(instance)
     }
@@ -129,7 +154,34 @@ struct RouteTraffic {
             var transform = instance.transform
             encoder.setVertexBuffer(instance.mesh,offset:0,index:1)
             encoder.setVertexBytes(&transform,length:64,index:7)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:instance.count)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:instance.layout.shell)
+        }
+    }
+
+    static func drawVisible(_ instances: [Instance], _ encoder: MTLRenderCommandEncoder,
+                            glazing: MTLRenderPipelineState) {
+        for car in instances {
+            var matrix = car.transform
+            encoder.setVertexBuffer(car.mesh,offset:0,index:1)
+            encoder.setVertexBytes(&matrix,length:64,index:7)
+            let end = car.distance < 50 ? car.layout.panes :
+                      (car.distance < 150 ? car.layout.seats : car.layout.shell)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:end)
+        }
+        encoder.setRenderPipelineState(glazing)
+        for car in instances.sorted(by: { $0.distance > $1.distance }) where car.layout.panes < car.count {
+            var matrix = car.transform
+            encoder.setVertexBuffer(car.mesh,offset:0,index:1)
+            encoder.setVertexBytes(&matrix,length:64,index:7)
+            let left = car.layout.panes..<car.layout.right
+            let right = car.layout.right..<car.count
+            func drawPane(_ range: Range<Int>) {
+                if !range.isEmpty {
+                    encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,vertexCount:range.count)
+                }
+            }
+            drawPane(car.fromRight ? left : right)
+            drawPane(car.fromRight ? right : left)
         }
     }
 }

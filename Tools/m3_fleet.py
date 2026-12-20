@@ -24,14 +24,16 @@ def material(c):
         m.diffuse_color=tuple(((c>>i&255)/255)**2.2 for i in (16,8,0))+(1,)
         m.roughness=.25 if c==0x152834 else .5
         kind=c>>24
-        if kind in (8,9,13,14):
+        if kind in (8,9,13,14) or (c & 0xfffffffc)==0x14fffadc:
             m.use_nodes=True
             bs=next(node for node in m.node_tree.nodes if node.type=='BSDF_PRINCIPLED').inputs
             bs['Base Color'].default_value=m.diffuse_color
             bs['Metallic'].default_value=.72 if kind==13 else .08
             bs['Roughness'].default_value=.31 if kind==13 else .105
             bs['Coat Weight'].default_value=.65 if kind==14 else .14
-            if kind in (8,9):
+            if c==0x0e324a4e:
+                bs['Alpha'].default_value=.32
+            if kind in (8,9) or (c & 0xfffffffc)==0x14fffadc:
                 bs['Emission Color'].default_value=m.diffuse_color
                 bs['Emission Strength'].default_value=3 if kind==8 else .38
         palette[c]=m

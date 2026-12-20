@@ -104,3 +104,41 @@ for series,count in [('233-1000',10),('233-6000',8),('235-1000',15),('235-1000',
             for ink in (lower,upper):
                 assert np.any(side & (color==ink) & (abs(y-height)<.001)),(name,sign,ink)
 print('OK commuter cab lights, windows and both belt edges')
+
+# Mirror the packed ranges consumed by RouteTraffic.Layout.
+for family,count in [('231',15),('233-3000',15),('233-1000',10),('233-6000',8),('235-1000',15)]:
+    for name in consist(family,count):
+        d=np.frombuffer(vehicle(name),'<u4').reshape(-1,3,4)
+        c=d[:,0,3]
+        interior=c>>24==20
+        start=np.flatnonzero(interior)[0]
+        end=start+interior.sum()
+        assert interior[start:end].all() and (c[end:]==0x0e324a4e).all(),name
+        assert np.all(np.diff((c[start:end]&1).astype(int))>=0),name
+        glass=d[end:].view('<f4')[:,:,0]
+        assert glass.min()<-1.25 and glass.max()>1.25,name
+        assert np.all(np.diff(np.sign(glass[:,2]))>=0),name
+        assert ((c & 0xfffffffc)==0x14fffadc).any(),name
+        xyz=d[interior].view('<f4')[:,:,:3]
+        assert np.isfinite(xyz).all() and abs(xyz[:,:,0]).max()<1.41,name
+        if (c[start]&2):
+            assert xyz[:,:,1].min()<1.1 and xyz[:,:,1].max()>3.3,name
+print('OK interiors, lighting, LOD and left/right window ranges on 63 cars')
+
+# Cast transverse rays through the two large passenger windows on each cab.
+# A pane alone is insufficient if the steel backing still spans the opening.
+for family,ends in [('231',[1,10,11,15]),('233-3000',[1,10,11,15]),
+                    ('233-1000',[1,10]),('233-6000',[1,8]),('235-1000',[1,4,5,15])]:
+    for i in ends:
+        name=f'{family}:{i:02}'
+        mesh=np.frombuffer(vehicle(name),'<u4').reshape(-1,3,4)
+        x,y,z=mesh.view('<f4')[:,:,:3].transpose(2,0,1)
+        for side in (-1,1):
+            for station in (.21, -4.67 if i in (1,5,11) else 4.67):
+                a,b,c=y.T-2.32
+                u,v,w=z.T-station
+                cross=np.array([a*v-b*u,b*w-c*v,c*u-a*w])
+                hit=((cross.min(0)>0)|(cross.max(0)<0))&(side*x.mean(1)>1.4)
+                codes=mesh[hit,0,3]
+                assert len(codes) and np.all(codes==0x0e324a4e),(name,side,station,codes)
+print('OK cab side glazing unobstructed on both sides')

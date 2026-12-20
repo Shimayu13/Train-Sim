@@ -25,12 +25,12 @@ def illuminate(scene,hour=12,photographic=True):
     tree=scene.world.node_tree
     tree.nodes.clear()
     sky=tree.nodes.new('ShaderNodeTexSky')
-    sky.sky_type='NISHITA'
+    sky.sky_type='SINGLE_SCATTERING' if bpy.app.version >= (5,0,0) else 'NISHITA'
     sky.sun_disc=False
     sky.sun_elevation=max(0,altitude)
     sky.sun_rotation=atan2(direction.x,direction.y)
     sky.air_density=1
-    sky.dust_density=1.35
+    if hasattr(sky,"dust_density"): sky.dust_density=1.35
     sky.location=(-420,0)
     background=tree.nodes.new('ShaderNodeBackground')
     background.location=(-120,0)
@@ -52,7 +52,7 @@ def optics(scene,sun,sky,background,altitude,t):
     day=max(0,min(1,altitude/.18))
     sun.data.energy*=1.16
     sun.data.color=(1,.54+.41*t,.32+.52*t)
-    sky.dust_density=.72
+    if hasattr(sky,"dust_density"): sky.dust_density=.72
     sky.air_density=1.08
     background.inputs['Strength'].default_value=.003+.202*day
     path=tree.nodes.new('ShaderNodeLightPath')

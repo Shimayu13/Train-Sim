@@ -67,7 +67,7 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
     float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
     // Metres in vehicle space keep the window tint and the brushed finish
     // attached to the coach as it travels along the route.
-    if(surface==13 || surface==14) uv=float2(v.position.z,v.position.y);
+    if(surface==13 || surface==14 || surface==20) uv=float2(v.position.z,v.position.y);
     // Stock paint codes from m3_stock_finish.py. Keep the fade in cab space.
     if(bits==0xf3e4beu) {
         surface=32;
@@ -101,7 +101,7 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
     }
     return {float4((front-mapping.zw*p.z)/mapping.xy,0.10f-.00009f*p.z,p.z),
             float3(v.tint.zyx)/255.0,p.z,world,uv,p.x,surface,relative-float3(0,camera.y,0),
-            surface==14 ? float4(transpose(basis)*(relative-float3(camera.x*pose.w,camera.y,-camera.x*pose.z)),v.position.x) : float4(0)};
+            (surface==14 || surface==20) ? float4(transpose(basis)*(relative-float3(camera.x*pose.w,camera.y,-camera.x*pose.z)),v.position.x) : float4(0)};
 }
 
 struct Daylight {
@@ -197,6 +197,20 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     face*=rsqrt(max(dot(face,face),1.e-20f));
     if(dot(face,in.sight)>0) face=-face;
     float3 L=sun.xzy;
+    if(in.kind==20) {
+        // Diffuse ceiling light stays on under bridges and after sunset.
+        bool duplex=(uint(round(in.color.b*255.f))&2u)!=0 && abs(in.atlasUV.x)<5.48f;
+        float y=in.atlasUV.y;
+        float top=duplex ? (y<2.11f ? 2.05f : 3.91f) : 3.32f;
+        float below=max(.12f,top-y);
+        float lateral=abs(in.carRay.w)-(duplex ? .58f : .68f);
+        float falloff=1.f/(1.f+.46f*(below*below+lateral*lateral));
+        float ceiling=.52f+.13f*d.day+(.38f+.24f*face.y)*falloff;
+        float3 cabin=in.color*float3(1.f,.985f,.944f)*ceiling;
+        if(distance(in.color,float3(255,250,222)/255.f)<.012f)
+            cabin=float3(1.f,.985f,.9f);
+        return float4(mix(cabin,d.horizon,fog),1);
+    }
     float direct=d.direct;
     if(direct>.001f) direct*=corridorLight(in.world,face,L,center,corridor);
     float3 paint=in.color;
@@ -246,6 +260,13 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
             float3 inside=float3(0);
             float transmission=0;
             if(distance(in.color,float3(50,74,78)/255.f)<.004f) {
+                // Both panes are drawn back to front after the opaque seats.
+                // Fade to the distant proxy before the seat mesh drops out.
+                float proxy=smoothstep(95.f,135.f,length(in.sight));
+                float opacity=.23f+.49f*edge+.08f*visor;
+                float3 pane=paint*(.32f+.2f*d.day)+env*(.29f+.44f*edge)
+                          +d.tint*direct*pow(spec,190.f)*.78f;
+                if(proxy<=0.f) return float4(mix(pane,d.horizon,fog),opacity);
                 if(h<1.84f || h>2.93f) {
                     float row=abs(fract((in.atlasUV.x+.56f*view.z/max(.16f,abs(view.x)))/.97f)-.5f);
                     float level=h<1.84f ? 1.44f : 3.36f;
@@ -254,7 +275,10 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
                 } else {
                     inside=coachInterior(in.atlasUV,view,d.day,aa);
                 }
-                transmission=.52f*smoothstep(.055f,.36f,abs(view.x));
+                float3 distant=inside*(.49f+.28f*d.day)+env*f;
+                float alpha=mix(opacity,1.f,proxy);
+                float3 glassColor=mix(pane*opacity,distant,proxy)/alpha;
+                return float4(mix(glassColor,d.horizon,fog),alpha);
             } else if(abs(in.atlasUV.x)>9.3f && in.color.r<.15f) {
                 float x=in.carRay.w+1.1f*view.x;
                 float y=h+view.y;

@@ -8,6 +8,15 @@ import TrainSimSound
 import TrainSimGraphics
 import TrainSimViewModel3D
 
+// Replay identical fixed-step inputs and traffic for GPU comparisons.
+#if DEBUG
+private let replayLight = Int(ProcessInfo.processInfo.environment["M3_REPLAY_LIGHT"] ?? "") ?? 3
+private let benchmark = ProcessInfo.processInfo.environment["M3_DRIVE_BENCH"] == "1"
+#else
+private let replayLight = 3
+private let benchmark = false
+#endif
+
 @main
 struct TrainSimMacApp: App {
     var body: some Scene {
@@ -40,7 +49,11 @@ private struct TrackSurface: NSViewRepresentable {
     let scale: Double
     let lighting: CabLighting
     let console: Console
-    final class Coordinator { var key = "" }
+    final class Coordinator {
+        var key = ""
+        var panelKey = ""
+        var panel: CGImage?
+    }
     func makeCoordinator() -> Coordinator { Coordinator() }
     @Binding var errorMessage: String?
 
@@ -59,6 +72,10 @@ private struct TrackSurface: NSViewRepresentable {
         if view.eye.lateralMeters != Float(lateral) {
             view.eye = CabEye(lateralMeters: Float(lateral))
         }
+        if benchmark {
+            let seconds = Double(console.run.tick) * PracticeRun.dt
+            view.glassClock = { _ in 196 + seconds - 50 }
+        }
         view.line = console.run.line
         view.meters = meters
         let run = console.run
@@ -66,7 +83,7 @@ private struct TrackSurface: NSViewRepresentable {
         let changed = context.coordinator.key != key
         do {
             try view.configureCab(console.style, lighting:lighting, step:run.step, scale:scale,
-                                  display:changed ? console.image() : nil)
+                                  display:changed ? console.image(context.coordinator) : nil)
             context.coordinator.key = key
         } catch {
             let message = error.localizedDescription
@@ -82,7 +99,7 @@ private struct Cab: View {
     @AppStorage("runningSoundEnabled") private var runningSound = true
     @AppStorage("rainSoundEnabled") private var rainSoundEnabled = true
     @AppStorage("cabLightCode") private var lightCode = 0
-    private var lighting: CabLighting { CabLighting(lightCode) }
+    private var lighting: CabLighting { CabLighting(benchmark ? replayLight : lightCode) }
     @State private var formation = Formation.main
     @State private var link = CabLink()
     @State private var pad = CabLink(viewport: true)
@@ -99,6 +116,32 @@ private struct Cab: View {
     @State private var pauseReason: String?
     @State private var errorMessage: String?
     @State private var previous: String?
+    @State private var scheduled = true
+    @State private var proposedHour: Int?
+
+    private func timeLabel(_ elapsed: Double) -> String {
+        let seconds = lighting.hour * 3600 + Int(elapsed)
+        return (seconds >= 86400 ? "翌 " : "") + String(format:"%02d:%02d:%02d",
+            seconds / 3600 % 24, seconds / 60 % 60, seconds % 60)
+    }
+
+    private var arrivalSummary: String? {
+        guard scheduled, let delta = run.arrivalDelta else { return nil }
+        let timing = delta < 0 ? "早着" : (delta > 0 ? "遅着" : "定時")
+        return String(format:"%@ %.1f秒",timing,abs(delta)) + (abs(delta) <= 5 ? "（目安内）" : "")
+    }
+
+    private var modeMenu: some View {
+        Menu {
+            Button("練習ダイヤ") { scheduled = true; previous = nil; focused = true }
+            Button("フリー走行") { scheduled = false; previous = nil; focused = true }
+            Divider()
+            Text("大船発 " + timeLabel(0))
+            Text("戸塚着 " + timeLabel(Double(run.line.goalSeconds)) + "（練習用）")
+        } label: {
+            Text(scheduled ? "練習ダイヤ" : "フリー走行").bold().foregroundStyle(accent)
+        }.fixedSize().disabled(!run.inputs.isEmpty || run.result != nil)
+    }
     @FocusState private var focused: Bool
     private let timer = Timer.publish(every: 1.0 / 60, on: .main, in: .common).autoconnect()
     private let accent = Color(red: 0.30, green: 0.91, blue: 0.79)
@@ -122,7 +165,7 @@ private struct Cab: View {
         lastSent = 0
         displayMeters = 0
         link.synchronizeHandle(step: 0, held: false)
-        if let result = run.result { previous = resultText(result) }
+        if let result = run.result { previous = resultText(result) + (arrivalSummary.map { "　" + $0 } ?? "") }
         run = PracticeRun(profile: run.profile, line: run.line, stop: run.stop)
         pauseReason = nil
         lastTime = nil
@@ -140,6 +183,21 @@ private struct Cab: View {
     }
 
     private func update() {
+        if benchmark && !PracticeView.routeProfiles.isEmpty {
+            if run.tick == 0 {
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                var moving = PracticeRun()
+                moving.select(5)
+                while Double(moving.tick)*PracticeRun.dt < 50 {
+                    moving.advance(route: PracticeView.routeProfiles, cars: 10)
+                }
+                run = moving
+                lastTime = nil
+            }
+            if Double(run.tick)*PracticeRun.dt >= 68 { NSApplication.shared.terminate(nil) }
+            run.advance(route: PracticeView.routeProfiles, cars: 10)
+            return
+        }
         guard active else { return }
         if run.position == 0 && run.step == 0 && run.inputs.isEmpty {
             lastTime = nil
@@ -252,8 +310,15 @@ private struct Cab: View {
                 Text(resultText(result)).font(.largeTitle.bold())
                 if let previous { Text("前回  " + previous) }
                 Text(String(format: "走行時間 %.1f 秒  ·  操作 %d 回",
-                            SimulationClock.seconds(at: run.tick), run.inputs.count))
-                Text(String(format:"練習目標との差 %+.1f 秒", SimulationClock.seconds(at:run.tick) - Double(run.line.goalSeconds)))
+                            SimulationClock.seconds(at: run.arrivalTick ?? run.tick), run.inputs.count))
+                if scheduled, let tick = run.departureTick {
+                    Text("大船　予定発 " + timeLabel(0) + "　実績 " + timeLabel(SimulationClock.seconds(at:tick)))
+                }
+                if let summary = arrivalSummary, let tick = run.arrivalTick {
+                    Text("戸塚　予定着 " + timeLabel(Double(run.line.goalSeconds)) +
+                         "　実績 " + timeLabel(SimulationClock.seconds(at:tick)))
+                    Text(summary).foregroundStyle(accent)
+                }
                 Button("もう一度運転  R") { reset() }.buttonStyle(.borderedProminent)
             }.padding(28).background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 16))
         } else if let pauseReason {
@@ -267,7 +332,7 @@ private struct Cab: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("M3").bold().foregroundStyle(accent)
+                modeMenu
                 padControls
                 Menu {
                     ForEach(PracticeLine.allCases, id: \.self) { line in
@@ -286,18 +351,24 @@ private struct Cab: View {
                 .help("出発前または結果表示中に路線変更できます。Rで出発位置に戻ります")
                 Spacer()
                 Menu {
-                    Toggle("走行音（試作）",isOn:$runningSound)
+                    Toggle("走行音・環境音",isOn:$runningSound)
                     Toggle("雨音・ワイパー音",isOn:$rainSoundEnabled)
                     if audioUnavailable { Text("音声出力を開始できません") }
                     Divider()
                     Picker("時刻",selection:Binding(get:{lighting.hour},set:{ hour in
-                        lightCode = 16*lighting.sky + (CabLighting.hours.firstIndex(of:hour) ?? 0)
-                        focused = true
+                        if scheduled && !run.inputs.isEmpty && hour != lighting.hour {
+                            if active { togglePause() }
+                            proposedHour = hour
+                        } else {
+                            lightCode = 16*lighting.sky + (CabLighting.hours.firstIndex(of:hour) ?? 0)
+                            focused = true
+                        }
                     })) {
                         ForEach(CabLighting.hours.sorted(),id:\.self) { hour in
                             Text(String(format:"%02d:00",hour)).tag(hour)
                         }
                     }
+                    .disabled(run.result != nil)
                     Picker("天候",selection:Binding(get:{lighting.sky},set:{ sky in
                         lightCode = 16*sky + lighting.code%16
                         focused = true
@@ -307,7 +378,8 @@ private struct Cab: View {
                         }
                     }
                 } label: {
-                    Text(String(format:"%02d:00 ",lighting.hour) + CabLighting.weather[lighting.sky])
+                    Text(timeLabel(SimulationClock.seconds(at:run.arrivalTick ?? run.tick)) + " " + CabLighting.weather[lighting.sky])
+                        .monospacedDigit()
                 }.fixedSize().help("時刻と天候")
                 Menu {
                     Button("運転室を見学…") {
@@ -359,8 +431,8 @@ private struct Cab: View {
                 } else if link.phase == .driving {
                     Text("iPhone 操作中").foregroundStyle(accent)
                 } else {
-                    Text(String(format:"練習目標 %d:%02d　上限 %d km/h", run.line.goalSeconds/60,
-                                run.line.goalSeconds%60, run.line.practiceLimitKPH))
+                    Text((scheduled ? "戸塚着 " + timeLabel(Double(run.line.goalSeconds)) + "　" : "") +
+                         "上限 \(run.line.practiceLimitKPH) km/h")
                         .font(.caption.monospacedDigit()).lineLimit(1)
                         .foregroundStyle(run.speed*3.6 > Double(run.line.practiceLimitKPH) ? Color.orange : Color.secondary)
                         .help("練習用の仮設定です。実際のダイヤや速度制限とは異なります。")
@@ -372,7 +444,7 @@ private struct Cab: View {
                 ZStack(alignment:.top) {
                     TrackSurface(reference:reference, meters:pad.phase == .driving ? displayMeters : run.position,
                                  lateral:offsetCM / -100, scale:geo.size.height/front,
-                                 lighting:lighting, console:Console(run:run,cars:formation.cars(run.profile)), errorMessage:$errorMessage)
+                                 lighting:lighting, console:Console(run:run,hour:lighting.hour,cars:formation.cars(run.profile)), errorMessage:$errorMessage)
                         .allowsHitTesting(false)
                     Color.clear.frame(height:front)
                         .onGeometryChange(for: Double.self) { Double($0.size.width / max(1,$0.size.height)) } action: {
@@ -417,6 +489,19 @@ private struct Cab: View {
         .sheet(isPresented:$showInterior,onDismiss:{ focused = true }) {
             InteriorPreview(profile:run.profile)
         }
+        .alert("フリー走行に切り替えますか？",isPresented: Binding(
+            get: { proposedHour != nil }, set: { if !$0 { proposedHour = nil } }
+        ), presenting: proposedHour) { hour in
+            Button("フリー走行に切替えて続行") {
+                scheduled = false
+                previous = nil
+                lightCode = lighting.sky*16 + (CabLighting.hours.firstIndex(of:hour) ?? 0)
+                focused = true
+            }
+            Button("キャンセル",role:.cancel) { focused = true }
+        } message: { _ in
+            Text("時刻を変更すると、今回の到着時刻差は評価しません。走行時間は維持されます。再開にはスペースキーを押してください。")
+        }
         .onAppear { focused = true }
         .onChange(of:runningSound || (lighting.sky == 2 && rainSoundEnabled),initial:true) { _, enabled in
             audioUnavailable = false
@@ -442,9 +527,14 @@ private struct Cab: View {
             update()
             syncWindow()
             let audible = runningSound && active
+            let road = run.line == .tokaido ? PracticeView.routeProfiles : (PracticeView.yokosuka?.profiles ?? [])
+            let index = Int(run.position + 50 - 3.45) // leading bogie centre
+            let curvature = road.indices.contains(index) ? road[index].w : 0
             rainAudio.update(meters:run.position,speed:audible ? run.speed : 0,
                              step:audible ? run.step : 0,series:run.profile == .e233 ? 0 : (run.profile == .e235 ? 1 : 2),
-                             rain:lighting.sky == 2 && rainSoundEnabled)
+                             rain:lighting.sky == 2 && rainSoundEnabled,
+                             effort:run.effort, branch:run.line == .yokosuka, enabled:audible,
+                             passing:(reference.view as? PracticeView)?.passingLevels ?? .zero, curvature:curvature)
             if !active && link.phase == .driving && !link.inputHeld {
                 link.synchronizeHandle(step: run.step, held: true)
             }
@@ -503,9 +593,11 @@ private struct InteriorPreview: View {
 
 private typealias Paint = CabPaint
 
-private struct Console: View {
+@MainActor private struct Console {
     let run: PracticeRun
+    let hour: Int
     let cars: [Formation.Car]
+    var arrival: ClosedRange<Double> { run.arrivalRange(cars: cars.count) }
     var style: CabShell.WindowStyle {
         switch run.profile {
         case .e231: .e231
@@ -514,22 +606,42 @@ private struct Console: View {
         }
     }
 
-    func image() -> CGImage? {
-        let renderer = ImageRenderer(content:self)
+    // The dial faces, formation diagram and lamps only change on state
+    // transitions. Keep needles and numerical readouts at the original cadence.
+    func image(_ cache: TrackSurface.Coordinator) -> CGImage? {
+        let states = [run.speed > 0, run.acceleration > 0, run.acceleration < 0, run.effort > 0.001, run.effort < -0.001,
+                      run.remaining > arrival.upperBound, run.remaining < arrival.lowerBound, run.stoppedTicks > 0]
+        let key = "\(run.line)-\(run.profile)-\(cars.count)-\(run.step)-\(states)"
+        if cache.panel == nil || key != cache.panelKey {
+            let renderer = ImageRenderer(content:panel(nil,background:true))
+            renderer.scale = 2
+            cache.panel = renderer.cgImage
+            cache.panelKey = key
+        }
+        guard let base = cache.panel else { return nil }
+        let renderer = ImageRenderer(content:panel(base,background:false))
         renderer.scale = 2
         return renderer.cgImage
     }
 
-    var body: some View {
-        Canvas { context, _ in
+    private func panel(_ base: CGImage?, background: Bool) -> some View {
+        Canvas { context, size in
+            if let base {
+                context.draw(Image(decorative:base,scale:2),in:CGRect(origin:.zero,size:size))
+            }
             var left = context
             left.translateBy(x:-206,y:-26)
-            cluster(Paint(g:left))
             var middle = context
             middle.translateBy(x:246-586,y:-26)
-            monitors(Paint(g:middle))
-            context.translateBy(x:492,y:0)
-            status(Paint(g:context))
+            if background {
+                cluster(Paint(g:left))
+                monitors(Paint(g:middle))
+                context.translateBy(x:492,y:0)
+                status(Paint(g:context))
+            } else {
+                instruments(Paint(g:left))
+                readouts(Paint(g:middle))
+            }
         }.frame(width:738,height:168)
     }
 
@@ -562,6 +674,7 @@ private struct Console: View {
             }
         }
         p.g.stroke(ticks,with:.color(.white),lineWidth:0.65)
+        if speed { return }
         let end = point(min(1,max(0,fraction)),r)
         var needle = Path()
         needle.move(to:CGPoint(x:x,y:y))
@@ -584,10 +697,16 @@ private struct Console: View {
             p.label(lamps[i].map(String.init).joined(separator:"\n"),x+9.5,46,9,lit[i] ? 0x162521 : 0xc4cbd4)
         }
         p.label(run.notch.label,335,71,14,0xffdb95)
-        p.label(String(format:"%+.2f m/s²",run.acceleration),399,71,10)
+
         for i in 1...8 {
             p.box(214,184-Double(i)*12,14,9,[i <= -run.step ? 0xf39754 : 0x121918])
         }
+        gauge(p,388,135,47,0,["0","20","40","60","80","100","120","140"],"km/h")
+        p.label("km/h",429,182,10)
+    }
+
+    private func instruments(_ p: Paint) {
+        p.label(String(format:"%+.2f m/s²",run.acceleration),399,71,10)
         // Display-only estimates, independent of the traction integrator.
         let bc = run.cylinderKPa
         let mr = run.reservoirKPa
@@ -620,28 +739,27 @@ private struct Console: View {
             }
         }
         let speed = run.speed*3.6
-        gauge(p,388,135,47,speed/140,["0","20","40","60","80","100","120","140"],"km/h")
-        p.label(String(Int(speed.rounded())),386,177,27)
-        p.label("km/h",429,182,10)
+        let a = (145+250*min(1,max(0,speed/140)))*Double.pi/180
+        var needle = Path()
+        needle.move(to:CGPoint(x:388,y:135))
+        needle.addLine(to:CGPoint(x:388+47*cos(a),y:135+47*sin(a)))
+        p.g.stroke(needle,with:.color(.white),lineWidth:2.6)
+        p.disc(388,135,3,[0xf5f5ef])
+        let over = speed > Double(run.line.practiceLimitKPH)
+        p.label(String(Int(speed.rounded())),386,177,27,over ? 0xffab55 : 0xffffff)
+        if over { p.label("超過",429,169,10,0xffab55) }
     }
 
     private func monitors(_ p: Paint) {
         p.box(586,26,246,168,[0x535153])
         p.label(run.profile == .e235 ? "INTEROS" : "TIMS",617,37,11,0xaee3a4)
-        p.label(String(format:"%02d:%02d:%02d",run.tick/216000,run.tick/3600%60,run.tick/60%60),702,37,12)
-        p.label(String(format:"%.0f km/h",run.speed*3.6),791,37,11,run.speed*3.6 > Double(run.line.practiceLimitKPH) ? 0xff9c42 : 0xffffff)
         p.box(587,48,244,20,[0x686f79])
         p.label("運転情報",616,58,11,0xb0ebe8)
-        p.label("大船発",683,58,10)
-        p.label(String(format:"%.3f km",run.position/1000),782,58,11)
+        p.label("\(cars.count)両  \(cars.filter(\.motor).count)M",683,58,10)
         p.box(587,68,244,58,[0x818d9e])
         p.label("戸塚",617,79,10)
         p.label("大船",808,79,10)
         p.box(606,94,202,2,[0x659761])
-        let x = 808-202*min(1,max(0,run.position/run.stop))
-        p.shape([x-6,95,x,90,x+5,90,x+5,100,x,100],[0x9ce6ff])
-        p.label(run.remaining < 0 ? "超過" : "残距離",622,114,11)
-        p.label(String(format:"%.1f m",abs(run.remaining)),711,113,19)
         p.label(run.line == .tokaido ? "左ホーム" : "右ホーム",800,114,10)
         p.box(587,126,244,42,[0x62686d])
         p.label("ドア",602,136,9)
@@ -649,7 +767,7 @@ private struct Console: View {
         let w = min(25,208.0/Double(cars.count))
         for (i,car) in cars.enumerated() {
             let left = 618+Double(i)*w
-            let state = Formation.indication(car, step: run.step, acceleration: run.acceleration, speed: run.speed)
+            let state = Formation.indication(car, step: run.step, acceleration: abs(run.effort) > 0.001 ? run.effort : 0, speed: run.speed)
             let fill = state == .power ? 0x9cdaea : state == .brake ? 0xffdb52 : 0x535357
             p.label("閉",left+w/2,135,9)
             p.box(left,144,w-1,15,[0xe1eced])
@@ -671,18 +789,30 @@ private struct Console: View {
 
     }
 
+    private func readouts(_ p: Paint) {
+        p.label(String(format:"%02d:%02d:%02d",(hour+Int(run.tick/216000))%24,Int(run.tick/3600%60),Int(run.tick/60%60)),702,37,12)
+        p.label(String(format:"%.0f km/h",run.speed*3.6),791,37,11,run.speed*3.6 > Double(run.line.practiceLimitKPH) ? 0xff9c42 : 0xffffff)
+        p.label(String(format:"%.3f km",run.position/1000),782,58,11)
+        let x = 808-202*min(1,max(0,run.position/run.stop))
+        p.shape([x-6,95,x,90,x+5,90,x+5,100,x,100],[0x9ce6ff])
+        p.label(run.remaining < 0 ? "超過" : "残距離",622,114,11)
+        p.label(String(format:"%.1f m",abs(run.remaining)),711,113,19)
+    }
+
     private func status(_ p: Paint) {
         p.box(0,0,246,168,[0x192e51,0x354a6c])
         let states = [("力行",run.step>0),("惰行",run.step==0 && run.speed>0),
                       ("制動",run.step<0),("停止",run.speed==0),("走行",run.speed>0),
                       ("加速",run.acceleration>0),("減速",run.acceleration<0),
-                      ("手前",run.remaining>25),("範囲",abs(run.remaining)<=25),("通過",run.remaining < -25)]
+                      ("手前",run.remaining > arrival.upperBound),("範囲",arrival.contains(run.remaining)),("通過",run.remaining < arrival.lowerBound)]
         for (i,item) in states.enumerated() {
             let x = 10+Double(i%5)*46, y = i<5 ? 12.0 : 70.0
             p.box(x,y,42,51,[item.1 ? 0xbbe989 : 0x15233d])
             p.label(item.0.map(String.init).joined(separator:"\n"),x+21,y+25,15,item.1 ? 0x192c28 : 0xaabbd1)
         }
-        p.label(run.stoppedTicks > 0 ? "停止確認中" : run.profile.rawValue,123,147,14)
+        p.label(run.stoppedTicks > 0 ? "停止確認中" : run.profile.rawValue,123,137,13)
+        let limit = run.line.practiceLimitKPH
+        p.label("練習上限  \(limit) km/h",123,155,11,0xd6ebff)
     }
 
 }

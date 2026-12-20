@@ -205,8 +205,7 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         beam(x,.5,s,.085,1.58,s+.085,0x818482)
         beam(x,1.18,s-.06,.41,.58,s,0xf0eadb)
         number(x,1.18,s-.075,km,.36,0x202324)
-    if stop is not None:
-        s,x,base=stop
+    for s,x,base in (stop if isinstance(stop,list) else [stop] if stop else []):
         y=2.44
         beam(x,(base+y)/2,s,.08,y-base,s+.08,0x717679)
         for radius,z,col in [(.43,s-.08,0x181d21),(.38,s-.10,0xffab26),(.26,s-.12,0x171c21)]:

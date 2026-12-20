@@ -1,11 +1,13 @@
 """Blender 4.4 background conversion, PLATEAU LOD1 + GSI RailCL."""
 import sys,json,struct,ctypes as ct, math
 from pathlib import Path
-compare=any(x in sys.argv for x in ("--o-base","--o-update"))
-corrected="--o-update" in sys.argv
+m4="--m4" in sys.argv
+compare=m4 or any(x in sys.argv for x in ("--o-base","--o-update"))
+corrected=m4 or "--o-update" in sys.argv
 if not compare:import bpy
 import numpy as np
 sys.path.insert(0,str(Path(__file__).parent))
+import m4_stations as station
 from m3_rail import read
 from m3_landscape import wall_uv,verge
 folder=Path('Local/M3')
@@ -19,6 +21,9 @@ if '--landscape-only' in sys.argv:
 if compare:
     out=folder/'Comparison'/('base.m3pack' if not corrected else 'revised.m3pack')
     out.parent.mkdir(exist_ok=True)
+    if m4:
+        out=folder/'M4'/'stations.m3pack'
+        out.parent.mkdir(exist_ok=True)
 else:
     dll=ct.CDLL(str(next(Path(bpy.utils.resource_path("LOCAL")).rglob('libextern_draco.dylib'))))
     P,U,S=ct.c_void_p,ct.c_uint32,ct.c_size_t
@@ -129,7 +134,12 @@ assert np.allclose(np.linalg.norm(np.diff(corridor[250:5801],axis=0),axis=1),1,a
 from m3_alignment import alignment, active, ends, freight, negishi, roads, sample, up, yard, totsuka_crossings, platform_gap
 from m3_osm import correct,smooth
 osm=correct(corridor)
-offsets,lift,profile=alignment(corridor[250:])
+if m4:
+    from m3_osm import survey
+    station.straighten(corridor[250:])
+    osm=station.taper(survey(corridor[250:]))
+    print("Platforms",[(a,b,w[a+50]) for a,b,w in osm['islands']])
+offsets,lift,profile=alignment(corridor[250:],stations=m4)
 def lateral(x,s):
     return sample(offsets[x],s)
 def elevation(x,s):
@@ -454,11 +464,25 @@ def island(index,left,right):
         # Keep clearance constant; absorb small survey corrections in the slab.
         assert b-a>4 and abs(b-a-sample(widths,t))<.75,(index,t,b-a,sample(widths,t))
         return (a+b)/2,b-a
-    for s in range(start,end,2):
-        finish=min(s+2,end)
+    cuts=set(range(start,end,2))|{end}
+    if m4 and index>=5:
+        for a,b,_ in station.wells: cuts.update((a,b))
+    for s,finish in zip(sorted(cuts),sorted(cuts)[1:]):
+        well=next(((a,b) for a,b,_ in station.wells if a<=s<b),None) if m4 and index>=5 else None
         x,w=section(s)
         x2,w2=section(finish)
         def slab(y,h,color,margin=0):
+            if well and y<2:
+                mid=section(sum(well)/2)[0]
+                for side in (-1,1):
+                    def half(c,width):
+                        inner=mid+side*1.3
+                        outer=c+side*(width+margin)/2
+                        return (outer+inner)/2,abs(outer-inner)
+                    c,l=half(x,w)
+                    e,r=half(x2,w2)
+                    beam(c,y,s,l,h,finish,color,ex=e,ew=r)
+                return
             beam(x,y,s,w+margin,h,finish,color,ex=x2,ew=w2+margin,kind=11 if y==.33 else 0)
         def stripe(side,inset,y,sw,h,col,kind=0):
             beam(x+side*(w/2-inset),y,s,sw,h,finish,col,
@@ -480,11 +504,11 @@ def island(index,left,right):
                 return point(cx+side*(width/2-.39-u*.36),1.134,d)
             for u,d in ((0,s),(1,s),(1,finish),(0,s),(1,finish),(0,finish)):
                 emit(ground,[paving(u,d)],(u*255<<16)|(round((d-s)*127.5)<<8),12)
-        if s%4==start%4:
+        if not well and s%4==start%4:
             beam(x,1.092,s,w-1.76,.004,s+.014,0x655f57)
-        if (index<5 and s<end-12) or (index>=5 and start+4<=s<end-16):
+        if m4 or (index<5 and s<end-12) or (index>=5 and start+4<=s<end-16):
             y=4.78 if index<5 else 5.04
-            opening=index>=5 and (5172<=s<=5191 or 5204<=s<=5209 or 5246<=s<=5265)
+            opening=index>=5 and (5172<=s<=5191 or 5204<=s<=5209 or (not m4 and 5246<=s<=5265))
             if index>=5:
                 station_detail.canopy(beam,point,quad,casters,section,s,finish,opening)
             else:
@@ -500,7 +524,7 @@ def island(index,left,right):
                         stripe(side,1.35,y-.258,.13,.03,0xfffbe1,3)
                     stripe(side,.65,y-.16,.069,.074,0x777e80)
                     stripe(side,.77,y-.16,.047,.058,0x505759)
-            if opening or (index>=5 and 5092<=s<=5102):
+            if well or opening or (index>=5 and 5092<=s<=5102):
                 continue
             if (s-start)%8==0:
                 beam(x,y-.21,s,w,.24,s+.17,0x677476)
@@ -534,7 +558,7 @@ def island(index,left,right):
 
 south=[island(i,*(roads+negishi)[2*i:2*i+2]) for i in range(5)]
 if corrected:
-    correction.ofuna(beam,track,offsets,roads,negishi,south)
+    correction.ofuna(beam,track,offsets,roads,negishi,south,m4)
     correction.woods(land,point,vertex,ground,casters)
 # Estimated switchwork, fixed route. Extra timbers only in the gap between roads.
 def link(path,start,end,parent,wired=True):
@@ -659,7 +683,8 @@ queues=[(5063,4),(5073,5),(5086,4),(5103,3),(5114,4),(5129,5),(5144,3),
 waiting(point,emit,casters,station_sections[0],
         [(side,t+(1 if side<0 else 0),n) for t,n in queues for side in (-1,1)])
 for section in station_sections:
-    station_detail.access(beam,section,corrected)
+    station_detail.access(beam,section,corrected,m4)
+    if m4:station.underground(beam,section)
 beam(4,10,5190,68,5.2,5248,0xb2aaa1,kind=11)
 beam(4,12.8,5189,69,.46,5249,0xd0d2ce)
 for x in range(-28,37,3):
@@ -672,7 +697,7 @@ for t in range(5190,5248,4):
     beam(4,7.32,t,68,.16,t+.24,0x635e53)
 for y,h,c in [(7.74,.49,0x987f5c),(8.1,.16,0xe7d9b9),(11.98,.66,0xdbd9ce)]:
     beam(4,y,5189.55,68,h,5190,c)
-for z in (5192,5216,5228,5240):
+for z in (5192,5210 if m4 else 5216,5228,5240):
     for x in [31]+[section(z)[0] for section in station_sections]:beam(x,3.6,z,1.1,7.8,z+1.2,0x92928d)
 
 # Curved steel ribs of the pedestrian crossing.
@@ -700,7 +725,7 @@ from m3_traffic import export as export_traffic
 clearance=np.array([point(x,0,t)[::2] for t in range(0,5501,2)
                     for x in [lateral(r,t) for r in active(t)]+([branch(t)] if 322<=t<1320 else [])])
 bridges=build_bridges(point,clearance,quad,casters)
-if not compare:export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],roads[7],negishi[1],bridges)
+if m4 or not compare:export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],roads[7],negishi[1],bridges)
 # Flyover. Leave the through tracks clear below the blue steel spans.
 def level(t):
     return 10.4*ease(t,480,932)
@@ -736,7 +761,7 @@ for z in range(480,1320,4):
         beam(x,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
 if corrected:correction.divergence(track,beam,lateral,negishi,branch,overhead)
 from m3_wayside import build as build_wayside
-build_wayside(beam,point,emit,casters,lateral,elevation,poles,corrected)
+build_wayside(beam,point,emit,casters,lateral,elevation,poles,corrected,m4)
 for x,y,s,w,h,end in columns:
     for t in np.linspace(s,end,5):
         tracks=[(lateral(r,max(-40,t)),elevation(r,max(-40,t))) for r in active(t)]

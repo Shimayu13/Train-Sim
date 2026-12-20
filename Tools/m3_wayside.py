@@ -51,15 +51,17 @@ signals=(
 )
 
 
-def build(beam,point,emit,casters,lateral,elevation,poles,corrected=True):
+def build(beam,point,emit,casters,lateral,elevation,poles,corrected=True,m4=False):
     from dataclasses import replace
     layout=signals
     if corrected:
         # Visual station landmarks only. Clear the platform ends and bridge lip.
         sites={'大船2出':39,'大船5出':93,'戸塚3場内':5154,'戸塚1出':5375,'戸塚2出':5375}
         layout=tuple(replace(h,metre=sites.get(h.name,h.metre)) for h in signals)
+    stops=[(5350,-2.12,1.1)]
+    if m4: stops.append((5350,lateral(roads[4],5350)+2.12,1.1))
     equipment(beam,point,emit,casters,lateral,elevation,poles,active,tracks,
-              layout,range(1,6),(5350,-2.12,1.1))
+              layout,range(1,6),stops)
 
 # Visual placeholders only, independent of signal logic.
 ats_sites=(12,306,988,1358,2870,3880,4470,4750,5130,5330)

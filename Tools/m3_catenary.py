@@ -38,6 +38,7 @@ def supports(line,offsets,profile,lift,corrected=True):
         for start,stop,anchors in [(1112,1190,[1132,1150,1164]),
                                    (1858,1934,[1872,1896,1920]),
                                    (5294,5380,[5324,5348,5364])]:
+            if start==5294 and (start not in spans or stop not in spans): continue
             i,j=spans.index(start),spans.index(stop)
             run=[start,*anchors,stop]
             for a,b in zip(run,run[1:]):

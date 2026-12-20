@@ -57,10 +57,14 @@ private final class RainRender: @unchecked Sendable {
         for i in 0..<Int(frames) {
             let time = start + Double(i)/48000
             gain = frame.rain ? min(1,gain+0.0005) : max(0,gain-0.0005)
-            let train = voice.sample(frame,increment:increment)
-            if gain == 0 { l[i]=train; r[i]=train; continue }
-            l[i] = train + gain*left.sample(time:time,rate:48000)
-            r[i] = train + gain*right.sample(time:time,rate:48000)
+            _ = voice.sample(frame,increment:increment)
+            var pair = voice.stereo
+            if gain > 0 {
+                pair.x += gain*left.sample(time:time,rate:48000)
+                pair.y += gain*right.sample(time:time,rate:48000)
+            }
+            l[i] = max(-0.98,min(0.98,pair.x))
+            r[i] = max(-0.98,min(0.98,pair.y))
         }
         return noErr
     }
@@ -68,8 +72,8 @@ private final class RainRender: @unchecked Sendable {
 
 @MainActor public final class RainAudio {
     private let mix = RunningMix()
-    public func update(meters:Double,speed:Double,step:Int,series:Int,rain:Bool) {
-        mix.set(meters:meters,speed:speed,step:step,series:series,rain:rain)
+    public func update(meters:Double,speed:Double,step:Int,series:Int,rain:Bool, effort:Double? = nil, branch:Bool = false, enabled:Bool = true, passing:SIMD2<Float> = .zero, curvature:Float = 0) {
+        mix.set(meters:meters,speed:speed,step:step,series:series,rain:rain,effort:effort,branch:branch,enabled:enabled,passing:passing,curvature:curvature)
     }
     private var engine: AVAudioEngine?
     public init() {}

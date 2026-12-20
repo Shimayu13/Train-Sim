@@ -6,7 +6,7 @@ from m3_alignment import alignment,up
 from m3_survey import sample,n
 
 base=np.array([sample(s) for s in range(-50,n-50)])
-offset,lift,_=alignment(base[:,:2])
+offset,lift,_=alignment(base[:,:2],stations=True)
 xy=base[:,:2]+base[:,[3,2]]*[1,-1]*offset[up][:,None]
 z=np.array([sample(s,True)[0] for s in range(-50,n-50)])+lift
 raw=np.column_stack((xy,z))
