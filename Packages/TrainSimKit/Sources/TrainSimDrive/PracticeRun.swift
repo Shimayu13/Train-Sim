@@ -81,7 +81,7 @@ public struct PracticeRun: Sendable {
         // Approximate blended braking. Air takes over at walking speed.
         let blend = min(1, max(0, (speed * 3.6 - 5) / 15))
         let electric = min(0.75, profile.powerPerCar(cars) / 400) * blend
-        let target = Double(max(0, -step)) * 50 * (1 - electric)
+        let target = Double(max(0, -effectiveStep)) * 50 * (1 - electric)
         let change = (target - cylinderKPa) * (1 - exp(-Self.dt / 0.45))
         cylinderKPa += change
         reservoirKPa = max(700, min(850, reservoirKPa - max(0, change)*0.09 + 3*Self.dt))
@@ -93,8 +93,12 @@ public struct PracticeRun: Sendable {
 
     public let line: PracticeLine
     public let stop: Double
+    public var specialActive = false
+    public private(set) var protection: BlockProtection
+    public var effectiveStep: Int { protection.braking ? -8 : step }
 
-    public init(profile: TrainProfile = .e233, line: PracticeLine = .tokaido, stop: Double = PracticeRun.target) {
+    public init(profile: TrainProfile = .e233, line: PracticeLine = .tokaido, stop: Double = PracticeRun.target, following: Bool = false, stationHold: Bool = false) {
+        protection = BlockProtection(line: line, stop: stop, following: following, stationHold: stationHold)
         self.line = line
         self.stop = stop
         self.profile = profile
@@ -160,6 +164,7 @@ public struct PracticeRun: Sendable {
     public mutating func advance(gradePermille: Double = 0, curveResistance: Double = 0, cars requestedCars: Int? = nil) {
         let cars = requestedCars ?? profile.mainCars
         guard result == nil else { return }
+        let step = effectiveStep
         updateGauges(cars: cars)
         // Published rates describe net changes on level track. Do not subtract
         // running resistance twice. Neutral still coasts against resistance.
@@ -180,6 +185,8 @@ public struct PracticeRun: Sendable {
         acceleration = (motion.speed - speed) / Self.dt
         speed = motion.speed
         tick += 1
+        protection.update(front: position, length: Self.formationLength(profile: profile, cars: cars),
+                          seconds: SimulationClock.seconds(at: tick), kmh: speed*3.6, specialActive: specialActive)
         if !departureConfirmed {
             if speed < 0.1 / 3.6 { departureCandidate = nil }
             else if departureCandidate == nil { departureCandidate = tick }

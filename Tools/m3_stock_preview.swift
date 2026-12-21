@@ -59,6 +59,9 @@ for name in CommandLine.arguments.dropFirst(2) {
     let c = cos(angle), s = sin(angle)
     var model = simd_float4x4(columns:(V(c,0,-s,0),V(0,1,0,0),V(s,0,c,0),
         V(cab ? -9.7*s : 0,0,4000+(cab ? 7-9.7*c : (close ? 5.5 : 14)),1)))
+    var blocks = SIMD32<UInt8>(repeating: 1)
+    blocks[31] = 0
+    e.setVertexBytes(&blocks,length:32,index:8)
     e.setVertexBytes(&model,length:64,index:7)
     let scale: Float = cab ? 0.71 : 0.73
     for (slot,var value) in [(0,V(0,2.15,0,Float(w)/Float(h))),(2,V(scale,scale,0,-0.12)),(4,V(0,4000,0,1)),(5,V.zero),(6,V.zero)] {

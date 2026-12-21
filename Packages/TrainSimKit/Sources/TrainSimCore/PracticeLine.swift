@@ -4,7 +4,7 @@ public enum PracticeLine: Sendable, CaseIterable, Hashable {
     case tokaido, yokosuka
     // Practice goals only, not operational timetables or infrastructure limits.
     public var goalSeconds: Int { self == .tokaido ? 270 : 300 }
-    public var practiceLimitKPH: Int { self == .tokaido ? 110 : 100 }
+    public var practiceLimitKPH: Int { 120 }
     public var name: String { self == .tokaido ? "東海道線上り" : "横須賀線上り" }
 }
 

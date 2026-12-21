@@ -236,6 +236,7 @@ private struct SideSurface: UIViewRepresentable {
 
     func updateUIView(_ view: PracticeView, context: Context) {
         guard let frame else { return }
+        view.occupied = frame.occupied
         view.line = frame.line
         view.projection = projection
         let style: CabShell.WindowStyle = switch frame.style {

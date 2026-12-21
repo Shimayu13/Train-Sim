@@ -50,7 +50,7 @@ float3 passengerPose(RoutePoint v,float2 crowd) {
 }
 vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[buffer(0)]],
                                device const RoutePoint *points [[buffer(1)]],
-                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]]) {
+                               constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]],constant uchar *lights [[buffer(8)]]) {
     RoutePoint v=points[id];
     float3x3 basis=float3x3(vehicle[0].xyz,vehicle[1].xyz,vehicle[2].xyz);
     float3 rotated=basis*passengerPose(v,crowd);
@@ -64,6 +64,22 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
     uint bits=as_type<uint>(v.tint);
     uint surface=(bits>>31)!=0 ? 4u+((bits>>30)&1u) : uint(v.tint.w);
     if(surface>=32) surface=0;
+    // M4.5 lens tag: slot, white relay flag and allowed aspects.
+    if ((bits>>16)==0x16fau) {
+        uint lamp=lights[(bits>>8)&31u];
+        bool lit=(bits&lamp)!=0;
+        uint rgb=!lit?0x111b22u:(bits&32u)?0xfffceau:
+                 lamp==4u?0xff3524u:(bits&64u)?0x27ffabu:0xffbb28u;
+        surface=lit?8u:22u;
+        v.tint.xyz=uchar3(rgb&255u,(rgb>>8)&255u,rgb>>16);
+    } else if ((bits>>16)==0x16fbu) {
+        uint phase=lights[31];
+        uint index=bits&7u;
+        bool lit=phase>0 && (index==phase-1 || index==phase%5);
+        uint rgb=lit?0xff2310u:0x401315u;
+        surface=lit?8u:22u;
+        v.tint.xyz=uchar3(rgb&255u,(rgb>>8)&255u,rgb>>16);
+    }
     float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
     // Metres in vehicle space keep the window tint and the brushed finish
     // attached to the coach as it travels along the route.

@@ -51,13 +51,38 @@ signals=(
 )
 
 
-def build(beam,point,emit,casters,lateral,elevation,poles,corrected=True,m4=False):
+def build(beam,point,emit,casters,lateral,elevation,poles,corrected=True,m4=False,m45=False):
     from dataclasses import replace
     layout=signals
     if corrected:
         # Visual station landmarks only. Clear the platform ends and bridge lip.
         sites={'大船2出':39,'大船5出':93,'戸塚3場内':5154,'戸塚1出':5375,'戸塚2出':5375}
         layout=tuple(replace(h,metre=sites.get(h.name,h.metre)) for h in signals)
+    if m45:
+        # Site anchor and owner are independent. Positive side faces right from Ofuna.
+        changes={
+            (F,'中継'):(232,roads[1],1),
+            (T,'5閉'):(340,roads[1],-1), (Y,'5閉'):(610,roads[2],1),
+            (T,'4閉中継'):(760,freight[1],-1), (T,'4閉'):(1030,freight[1],-1),
+            (Y,'4閉'):(1030,roads[7],1), (N,'番号未確認'):(1140,negishi[1],1),
+            (F,'14閉'):(2490,freight[0],-1), (T,'3閉'):(2490,roads[1],-1),
+            (Y,'3閉'):(2490,roads[4],1), (Y,'2閉中継'):(2540,roads[4],-1),
+            (F,'13閉'):(2700,freight[0],-1), (Y,'2閉'):(2760,roads[4],-1),
+            (T,'2閉'):(2760,roads[1],1),
+            (Y,'戸塚2場内中継'):(4620,roads[7],-1), (T,'戸塚2場内中継'):(4660,roads[7],-1),
+            (T,'戸塚2出'):(5375,roads[1],-1),
+        }
+        def revise(h):
+            m=3790 if h.metre==3920 else 4975 if h.metre==4800 else h.metre
+            m,anchor,side=changes.get((h.line,h.name),(m,tracks[h.line,h.track],h.side))
+            slot=-1
+            if h.line in (T,Y) and h.track=='up':
+                names=['大船2出' if h.line==T else '大船5出','5閉','4閉','3閉','2閉','1閉',
+                       '戸塚1場内','戸塚2場内']
+                names+=['戸塚3場内','戸塚2出'] if h.line==T else ['戸塚1出']
+                slot=names.index(h.name.removesuffix('中継'))+(16 if h.line==Y else 0)
+            return replace(h,metre=m,anchor=anchor,side=side,slot=slot)
+        layout=tuple(map(revise,layout))
     stops=[(5350,-2.12,1.1)]
     if m4: stops.append((5350,lateral(roads[4],5350)+2.12,1.1))
     equipment(beam,point,emit,casters,lateral,elevation,poles,active,tracks,

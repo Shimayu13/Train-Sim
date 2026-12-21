@@ -1,3 +1,4 @@
+import TrainSimCore
 import AVFoundation
 import Testing
 @testable import TrainSimSound
@@ -220,4 +221,56 @@ import Testing
         #expect(turnout > ordinary && tail < 0.001)
         #expect(crossing.frogs == 1 && joint.frogs == 0)
     }
+}
+
+@Test func tokaidoStationImpactsStayLocal() {
+    func energy(_ position: Double, branch: Bool) -> Float {
+        var voice = CommuterAudio(series:0,branch:branch)
+        voice.strike(at:position,strength:1,rear:false,frog:true)
+        var e:Float = 0
+        for _ in 0..<12000 {
+            let sample = voice.joints(noise:0)
+            e += sample*sample
+        }
+        return e
+    }
+    let base = energy(2400,branch:false)
+    for position in [132.0,4860,4880,5008] {
+        #expect(energy(position,branch:false) > base)
+        #expect(energy(position,branch:true) == base)
+    }
+    var voice = RunningVoice()
+    var frame = RunningFrame(position:0,speed:0,step:0,series:0,rain:false)
+    frame.branch = true
+    _ = voice.block(frame,frames:800)
+    #expect(voice.commuter.branch)
+}
+
+@Test func passingDistanceSpeedAndBogie() {
+    func power(_ z:Float,_ gap:Float,_ speed:Float) -> Float {
+        PassingField.power(along:z,lateral:gap,height:0,relativeSpeed:speed)
+    }
+    #expect(power(6.8,4,50) > power(0,4,50))
+    #expect(power(6.8,4,50) == power(-6.8,-4,50))
+    #expect(power(0,4,50) > power(0,8,50))
+    #expect(power(0,4,50) > 20*power(0,4,2))
+    #expect(power(60,4,50) == 0)
+    #expect(power(0,45,50) == 0)
+}
+
+@Test func passingAtStandstillAndRelease() {
+    var voice = RunningVoice()
+    var frame = RunningFrame(position:0,speed:0,step:0,series:0,rain:false,enabled:true)
+    frame.passing = SIMD2(0,1)
+    var power = SIMD2<Float>.zero
+    for block in 0..<150 {
+        if block == 45 { frame.passing = .zero }
+        let inc = voice.block(frame,frames:800)
+        for _ in 0..<800 {
+            _ = voice.sample(frame,increment:inc)
+            if block < 45 { power += voice.stereo*voice.stereo }
+        }
+    }
+    #expect(power.y > power.x*2)
+    #expect(voice.stereo.x == voice.stereo.y)
 }

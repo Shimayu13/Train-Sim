@@ -54,7 +54,7 @@ struct RunningVoice {
     private var fan:Float = 0, bridge:Float = 0, roof:Float = 0
     private var resonance:Float = 0, hiss:Float = 0, gain:Float = 0
     private var previousStep = 0
-    private var passing = SIMD2<Float>.zero
+    private var passing = PassingVoice()
     private var reflection = [Float](repeating:0,count:1536)
     private var head = 0
     private(set) var stereo = SIMD2<Float>.zero
@@ -68,11 +68,11 @@ struct RunningVoice {
         }
         previousStep = frame.step
         let delta = frame.position-cursor
-        if delta < -0.000001 || delta > 2 || commuter.series != frame.series {
+        if delta < -0.000001 || delta > 2 || commuter.series != frame.series || commuter.branch != frame.branch {
             last = nil
-            commuter = CommuterAudio(series:frame.series)
+            commuter = CommuterAudio(series:frame.series,branch:frame.branch)
             hiss = 0
-            passing = .zero
+            passing = PassingVoice()
             roof = 0
             bridge = 0
             resonance = 0
@@ -140,7 +140,7 @@ struct RunningVoice {
         let platform:Float = cursor < (frame.branch ? 80 : 27) || (5047...5359).contains(cursor) ? 1 : 0
         roof += (platform-roof)*0.00025
         resonance += (rumble-resonance)*0.004
-        let flange = commuter.curve(speed:speed, curvature:frame.curvature, noise:airBand-wheelBand)
+        let flange = commuter.curve(speed:speed, curvature:frame.curvature, noise:airBand-wheelBand,position:cursor)
         let rail = moving*(wheel + joint + flange.x + motion*bridge*(rumble-resonance)*0.89)
         let echo = reflection[head]
         reflection[head] = rail + echo*roof*0.22
@@ -151,13 +151,51 @@ struct RunningVoice {
         hiss *= 0.99985
         let air = hiss*(airBand-rumble)*0.08
         let common = rail + roof*echo*0.31 + moving*(airflow+traction+braking) + idle + air
-        passing += (frame.passing-passing)*0.00045
-        let rush = (rumble*0.48 + wheelBand*0.11 + airBand*0.032)*(0.55+0.45*motion)
-        let side = passing + SIMD2(passing.y,passing.x)*0.25
+        let pass = passing.sample(frame.passing)
         let spread = (airBand-wheelBand)*0.011*motion + moving*flange.y
         gain += ((frame.enabled ? 1 : 0)-gain)*0.002
-        stereo = (SIMD2(common+spread,common-spread) + side*rush)*gain
+        stereo = (SIMD2(common+spread,common-spread) + pass)*gain
         return common*gain
+    }
+}
+
+// Separate stereo excitation avoids amplifying the driver's own wheel noise.
+private struct PassingVoice {
+    private var level = SIMD2<Float>.zero, body = SIMD2<Float>.zero
+    private var sub = SIMD2<Float>.zero
+    private var cabin = SIMD2<Float>.zero, shell = SIMD2<Float>.zero, low = SIMD2<Float>.zero
+    private var mid = SIMD2<Float>.zero, high = SIMD2<Float>.zero
+    private var seed:UInt32 = 123457
+
+    private mutating func noise() -> Float {
+        seed = seed &* 1664525 &+ 1013904223
+        return Float(seed >> 8)/8388608-1
+    }
+
+    mutating func sample(_ target:SIMD2<Float>) -> SIMD2<Float> {
+        guard target != .zero || level != .zero else { return .zero }
+        // About 23 ms for bogie passages, 110 ms for the broader pressure swell.
+        level += (target-level)*0.0009
+        body += (level-body)*0.00019
+        if target == .zero && max(body.x,body.y) < 0.00001 {
+            self = PassingVoice()
+            return .zero
+        }
+        let source = SIMD2(noise(),noise())
+        high += (source-high)*0.19
+        mid += (high-mid)*0.060
+        shell += (mid-shell)*0.026
+        cabin += (shell-cabin)*0.018
+        low += (cabin-low)*0.015
+        let pressure = (cabin-low)*(body*2.7 + (level-body)*1.5)
+        let close = level*level*level
+        let rolling = ((mid-shell)*0.48 + (high-mid)*0.15)*close
+            + (shell-cabin)*0.45*close
+        let strong = ((level - SIMD2(repeating:0.72))*3.6).clamped(lowerBound:.zero,upperBound:SIMD2(repeating:1))
+        let mix = pressure + rolling + strong*level*((mid-shell)*0.28 + (high-mid)*0.065)
+        sub += (mix-sub)*0.009
+        let direct = mix - sub
+        return direct + SIMD2(direct.y,direct.x)*0.37
     }
 }
 
@@ -185,7 +223,11 @@ struct CommuterAudio {
     private var floorMode:Mode, crossing:Mode
     private var contact:Float = 0, rebound:Float = 0
     private var reboundSamples = 0
-    init(series:Int = 0) {
+    let branch:Bool
+    private var stationRail = Mode(660,0.021), stationSteel = Mode(1560,0.013)
+    private var burst:Float = 0, scrapeBand:Float = 0
+    init(series:Int = 0,branch:Bool = false) {
+        self.branch = branch
         self.series = series
         body = series == 2 ? Mode(71,0.063) : series == 1 ? Mode(82,0.047) : Mode(76,0.054)
         floorMode = Mode(series == 1 ? 130 : 108,0.044)
@@ -210,6 +252,17 @@ struct CommuterAudio {
         crossing.x += near * (frog ? 0.047 : 0.016)
         steel.x += near * (frog ? 0.043 : 0.021)
         attack += near * (frog ? 0.125 : 0.090)
+        // Tokaido upper line. Approximate station influence by axle position.
+        // Keep the quiet middle section and Yokosuka line on the original mix.
+        if !branch {
+            let departure = min(1,max(0,Float(580-location)/220))
+            let approach = min(1,max(0,Float(location-4590)/190))
+                * min(1,max(0,Float(5240-location)/200))
+            let local = near * (rear ? 1.45 : 1) * (departure*0.65 + approach)
+            stationRail.x += local * 0.033
+            stationSteel.x += local * 0.032
+            burst += local * (frog ? 0.15 : 0.16)
+        }
         if frog {
             frogs += 1
             // Short secondary contact, not another axle event. Estimated path in metres.
@@ -230,7 +283,12 @@ struct CommuterAudio {
         attack *= 0.9991
         contact += (noise-contact)*0.27
         let low = body.ring()+floorMode.ring()+rail.ring()
-        return low + crossing.ring()+steel.ring()+attack*contact
+        let ordinary = low + crossing.ring()+steel.ring()+attack*contact
+        guard !branch else { return ordinary }
+        // Band-limit the short attack independently of continuous running noise.
+        scrapeBand += (contact-scrapeBand)*0.12
+        burst *= 0.9996
+        return ordinary + stationRail.ring()+stationSteel.ring()+burst*(contact-scrapeBand)
     }
 
     private static func phase(_ value:inout Float, _ hz:Float) {
@@ -322,7 +380,7 @@ struct CommuterAudio {
 
     private var slipPhase:Float = 0, highRing:Float = 0, pressure:Float = 0
     // Mid and side. Irregular wheel contact, with friction chatter on tight bends.
-    mutating func curve(speed:Float,curvature:Float,noise:Float) -> SIMD2<Float> {
+    mutating func curve(speed:Float,curvature:Float,noise:Float,position:Double = 0) -> SIMD2<Float> {
         bend += (curvature-bend)*0.00022
         let tight = min(1,max(0,(abs(bend)-0.00065)*420))
         guard tight > 0, speed > 0.3 else { return .zero }
@@ -336,7 +394,8 @@ struct CommuterAudio {
         Self.phase(&squeal,(series == 2 ? 1160 : yokosukaStock ? 1320 : 1240) + drift)
         Self.phase(&highRing,2952 + drift + 12*noise)
         let scrape = 0.012*noise + 0.006*gate*sin(squeal)
-        let ring = 0.016*gate*gate*sin(highRing)
+        let exitGain:Float = branch ? 1 : 0.10 + 0.90*Self.fade(Float(position),580,240)
+        let ring = (0.016*exitGain)*gate*gate*sin(highRing)
         let level = tight * min(1,speed/9)
         let sound = level*(scrape + tight*ring)
         return SIMD2(sound,sound*(bend > 0 ? 0.46 : -0.46))

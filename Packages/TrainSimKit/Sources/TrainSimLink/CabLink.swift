@@ -61,8 +61,8 @@ import Observation
 
     private func parameters() -> NWParameters {
         let tls = NWProtocolTLS.Options()
-        let key = Array((viewport ? "window2-"+code : code).utf8).withUnsafeBytes { DispatchData(bytes:$0) }
-        let identity = Array((viewport ? "TrainSim-Pad-v2" : "TrainSim-M2-v1").utf8).withUnsafeBytes { DispatchData(bytes:$0) }
+        let key = Array((viewport ? "window3-"+code : code).utf8).withUnsafeBytes { DispatchData(bytes:$0) }
+        let identity = Array((viewport ? "TrainSim-Pad-v3" : "TrainSim-M2-v1").utf8).withUnsafeBytes { DispatchData(bytes:$0) }
         sec_protocol_options_add_pre_shared_key(tls.securityProtocolOptions,key as __DispatchData,identity as __DispatchData)
         sec_protocol_options_append_tls_ciphersuite(tls.securityProtocolOptions,tls_ciphersuite_t(rawValue:0x00A8)!)
         let tcp = NWProtocolTCP.Options()

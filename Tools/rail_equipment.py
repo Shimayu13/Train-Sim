@@ -15,6 +15,8 @@ class Signal:
     name: str = ''
     lower_destination: str = ''
     plate: str = ''
+    slot: int = -1
+    anchor: float | None = None
 
 
 def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
@@ -24,7 +26,8 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         for i in range(16):
             emit(casters,[point(x,y,s),pts[i-1],pts[i]],color,kind)
 
-    def lens(x,y,z,r,color,on):
+    def lens(x,y,z,r,color,on,mask=0):
+        dynamic=0xfa0000 | (signal.slot<<8) | mask if mask and signal.slot>=0 else 0
         # Recessed gasket and convex glass, with a brighter centre on lit heads.
         def ring(radius,depth):
             return [point(x+radius*r*math.cos(i*math.pi/10),
@@ -32,13 +35,15 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         a=ring(1.25,0)
         for size,depth,col,tag in [(1.15,.12,0x606568,19),(1,.10,0x0c1114,0),
                                     (.74,.2,color if on else 0x233038,8 if on else 22)]:
+            if dynamic and tag in (8,22):col,tag=dynamic,22
             b=ring(size,depth)
             for i in range(20):
                 emit(casters,[a[i-1],a[i],b[i],a[i-1],b[i],b[i-1]],col,tag)
             a=b
         core={0x27ffab:0x46ffad,0xff3524:0xff5140,0xffbb28:0xffdc58}.get(color,color)
+        if dynamic:core,on=dynamic,True
         for i in range(20):
-            emit(casters,[a[i-1],a[i],point(x,y,z-.24*r)],core if on else 0x111b22,8 if on else 22)
+            emit(casters,[a[i-1],a[i],point(x,y,z-.24*r)],core if on else 0x111b22,8 if on and not dynamic else 22)
 
     def housing(x,y,s,r):
         # Closed rear face and rolled edge around the backboard.
@@ -66,7 +71,7 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
             for dx,dy in [(0,0),(0,1),(.707,.707),(1,0)]:
                 on=(dx,dy)==axis or dx==dy==0
                 for sign in ((1,-1) if dx or dy else (1,)):
-                    lens(x+sign*.29*dx,centre+sign*.29*dy,s-.29,.069,0xfffcea,on)
+                    lens(x+sign*.29*dx,centre+sign*.29*dy,s-.29,.069,0xfffcea,on,32 | (31 if not (dx or dy) else 1 if not dx else 26 if dy else 4))
             return
         count={'three':3,'four':4,'five':5}[model]
         # Lens indices from top. Variant and colours are visual presets.
@@ -80,7 +85,9 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         for k in range(count):
             y=centre+half-k*.41
             disk(x,y,s-.28,.177,0x555854)
-            lens(x,y,s-.292,.118,color,k==lit)
+            # Aspect bits G/Y/R/YG/YY. Green lenses carry flag 64.
+            masks={3:(2,4,65),4:(2,73,4,8),5:(16,73,2,4,24)}
+            lens(x,y,s-.292,.118,color,k==lit,0 if aspect=="stop" else masks[count][k])
             for sign in (-1,1):
                 disk(x+.154*sign,y-.052,s-.296,.011,0x8a9291,19)
             def rim(i,d,r):
@@ -135,7 +142,7 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
                     col+=1
 
     def site(signal):
-        road=tracks[signal.line,signal.track]
+        road=tracks[signal.line,signal.track] if signal.anchor is None else signal.anchor
         if signal.side not in (-1,1):
             raise ValueError(signal)
         nominal=signal.metre
@@ -160,8 +167,38 @@ def build(beam,point,emit,casters,lateral,elevation,poles,active,tracks,signals,
         for h in (1.05,1.86,2.67,3.48,4.29):
             beam(x+.01,h,s-.075,.18,.042,s+.075,0xa5aaa8,kind=19)
 
+    def speed_board(u,t,value):
+        beam(u,1,t,.08,2,t+.08,0x767978)
+        beam(u,2,t-.05,.82,.55,t,0x171919)
+        beam(u,2,t-.06,.78,.51,t-.05,0xf6f5ea)
+        number(u,2,t-.074,value,.32,0x171919)
+
+    def flasher(x,s,slot):
+        post(x,s,3.8)
+        def vertex(i):
+            a=i*2*math.pi/5
+            return point(x-.46*math.sin(a),3.8+.46*math.cos(a),s-.21)
+        for i in range(5):
+            emit(casters,[point(x,3.8,s-.21),vertex(i),vertex(i+1)],0x16191c)
+            a=i*2*math.pi/5
+            u,v=x-.28*math.sin(a),3.8+.28*math.cos(a)
+            disk(u,v,s-.23,.137,0x404346)
+            disk(u,v,s-.24,.115,0xfb0000 | slot<<8 | i,22)
+
     for signal in signals:
         s,x=site(signal)
+        if signal.anchor is not None and signal.line=='freight' and signal.head=='relay':
+            from dataclasses import replace
+            t,u=site(replace(signal,metre=s-35))
+            speed_board(u,t,70)
+        if signal.slot in (5,21):
+            from dataclasses import replace
+            t,u=site(replace(signal,metre=4100,side=-1,head='relay'))
+            flasher(u,t,signal.slot)
+        if signal.slot==9:
+            from dataclasses import replace
+            t,u=site(replace(signal,metre=5350,side=1))
+            speed_board(u,t,110)
         print('SIGNAL',signal.line,signal.track,signal.source_second,s,x,signal.head)
         if signal.lower_destination:
             # Straight above diverging, on a shared mast. Static straight route.

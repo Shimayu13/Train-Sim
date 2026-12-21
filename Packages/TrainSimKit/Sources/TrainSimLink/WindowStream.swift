@@ -8,8 +8,10 @@ public struct WindowSample: Sendable {
     public let speed: Double
     public let lighting: UInt8
     public let line: PracticeLine
+    public let occupied: UInt32
     public let style: CabStyle
-    public init(time: Double, meters: Double, lateral: Double, aspect: Double, epoch: Double, speed: Double = 0, style: CabStyle = .e233, lighting: UInt8 = 0, line: PracticeLine = .tokaido) {
+    public init(time: Double, meters: Double, lateral: Double, aspect: Double, epoch: Double, speed: Double = 0, style: CabStyle = .e233, lighting: UInt8 = 0, line: PracticeLine = .tokaido, occupied: UInt32 = 0) {
+        self.occupied = occupied
         self.line = line
         self.lighting = lighting & 63
         self.style = style
@@ -21,7 +23,7 @@ public struct WindowSample: Sendable {
         self.epoch = epoch
     }
 
-    static let packetSize = 50
+    static let packetSize = 54
     func packet(_ kind: UInt8) -> Data {
         var data = Data([kind])
         for number in [time, meters, lateral, aspect, epoch, speed] {
@@ -29,6 +31,7 @@ public struct WindowSample: Sendable {
         }
         // Fourth style code is reserved for the Yokosuka E235 scenario.
         data.append((line == .yokosuka ? 3 : style.rawValue) | (lighting << 2))
+        withUnsafeBytes(of: occupied.littleEndian) { data.append(contentsOf: $0) }
         return data
     }
 
@@ -40,7 +43,7 @@ public struct WindowSample: Sendable {
             let raw = packet.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1+i*8, as: UInt64.self) }
             return Double(bitPattern: UInt64(littleEndian: raw))
         }
-        self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style, lighting:packet[49] >> 2, line:code == 3 ? .yokosuka : .tokaido)
+        self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style, lighting:packet[49] >> 2, line:code == 3 ? .yokosuka : .tokaido, occupied: packet.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 50, as: UInt32.self)) })
         guard (0...150).contains(speed), time.isFinite, epoch.isFinite, (0...6000).contains(meters),
               (-2...2).contains(lateral), (0.01...100).contains(aspect) else { return nil }
     }
@@ -67,12 +70,12 @@ struct WindowBuffer {
             let f = (cursor-a.time)/(b.time-a.time)
             return WindowSample(time:cursor, meters:a.meters + f*(b.meters-a.meters),
                                 lateral:b.lateral, aspect:b.aspect, epoch:b.epoch,
-                                speed:a.speed + f*(b.speed-a.speed), style:b.style, lighting:b.lighting, line:b.line)
+                                speed:a.speed + f*(b.speed-a.speed), style:b.style, lighting:b.lighting, line:b.line, occupied:b.occupied)
         }
         // Bound prediction to the display clock, never the physics clock.
         return WindowSample(time:cursor, meters:last.meters + last.speed * (cursor-last.time),
                             lateral:last.lateral, aspect:last.aspect, epoch:last.epoch,
-                            speed:last.speed, style:last.style, lighting:last.lighting, line:last.line)
+                            speed:last.speed, style:last.style, lighting:last.lighting, line:last.line, occupied:last.occupied)
     }
 }
 
@@ -92,7 +95,7 @@ struct ViewMotion {
             position = max(prior.meters, predicted + error * (1 - exp(-dt / 0.085)))
         }
         previous = WindowSample(time:frame.time, meters:position, lateral:frame.lateral,
-                                aspect:frame.aspect, epoch:frame.epoch, speed:frame.speed, style:frame.style, lighting:frame.lighting, line:frame.line)
+                                aspect:frame.aspect, epoch:frame.epoch, speed:frame.speed, style:frame.style, lighting:frame.lighting, line:frame.line, occupied:frame.occupied)
         return position
     }
 }

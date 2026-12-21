@@ -187,7 +187,9 @@ public final class PracticeView: MTKView {
     // The Mac simulation uses the same immutable metre samples as the renderer.
     public private(set) static var routeProfiles: [SIMD4<Float>] = []
     public private(set) static var yokosuka: BranchPath?
+    public var cabSpeed:Float = 0
     public private(set) var passingLevels = SIMD2<Float>.zero
+    public var occupied: UInt32 = 0
     public var line: PracticeLine = .tokaido {
         didSet {
             if line != oldValue {
@@ -381,12 +383,13 @@ public final class PracticeView: MTKView {
         let vehicles = route.traffic.visible(at:glassClock?(now) ?? now, eye:SIMD2(pose.x,pose.y), line:line)
         // Pan in the driver's frame, independent of the other car's orientation.
         var levels = SIMD2<Float>.zero
-        for car in vehicles where car.isTrain && car.distance < 60 {
+        for car in vehicles where car.isTrain && car.distance < 75 {
             let c = car.transform.columns.3
-            let side = simd_dot(SIMD2(c.x-pose.x,c.z-pose.y),right)
-            let distance = hypot(car.distance,c.y-profile.x)
-            let level = max(0,1-distance/60) * min(1,9/max(1,distance))
-            levels[side < 0 ? 0 : 1] += level * level
+            let delta = SIMD2(c.x-pose.x,c.z-pose.y)
+            let side = simd_dot(delta,right)
+            let relative = simd_length(car.velocity-forward*cabSpeed)
+            levels[side < 0 ? 0 : 1] += PassingField.power(along:simd_dot(delta,forward),
+                lateral:side,height:c.y-profile.x,relativeSpeed:relative)
         }
         passingLevels = simd_min(SIMD2(repeating:1),SIMD2(sqrt(levels.x),sqrt(levels.y)))
         var identity = matrix_identity_float4x4
@@ -504,6 +507,8 @@ public final class PracticeView: MTKView {
         encoder.setVertexBytes(&crowd,length:8,index:6)
         encoder.setVertexBytes(&pose,length:16,index:4)
         encoder.setVertexBytes(&profile,length:16,index:5)
+        var blocks = SignalAspect.lights(occupied)
+        encoder.setVertexBytes(&blocks,length:32,index:8)
         encoder.setVertexBytes(&identity,length:64,index:7)
         let cameraBounds = PassBounds.cab(pose,profile)
         for shadows in [true,false] {

@@ -31,6 +31,7 @@ struct RouteTraffic {
         let count: Int
         let layout: Layout
         let distance: Float
+        let velocity: SIMD2<Float>
         let isTrain: Bool
         let fromRight: Bool
         var transform: simd_float4x4
@@ -144,6 +145,7 @@ struct RouteTraffic {
             let (mesh,count) = meshes[r.model]
             let delta = eye - SIMD2(center.x,center.z)
             return Instance(mesh:mesh,count:count,layout:layouts[r.model],distance:simd_length(delta),
+                            velocity:SIMD2(front.x,front.z)*(r.reversedBody ? -1 : 1)*Float(abs(r.speed)),
                             isTrain:path.count > 1000, fromRight:simd_dot(delta,SIMD2(right.x,right.z)) > 0,transform:matrix)
         }
         return runs.compactMap(instance) + (parallel[line] ?? []).compactMap(instance)

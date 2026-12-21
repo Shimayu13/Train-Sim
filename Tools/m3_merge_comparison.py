@@ -10,6 +10,10 @@ m4="--m4" in sys.argv
 if m4:
     out=out.parent/'M4'
     files=[files[1],out/'stations.m3pack',files[0].parent/'Ofuna.m3pack']
+if '--m45' in sys.argv:
+    base=Path('Local/M3/M4')
+    out=Path('Local/M45')
+    files=[base/'stations.m3pack',out/'stations.m3pack',base/'Ofuna.m3pack']
 def read(path):
     with path.open('rb') as f:
         magic,n,c,g=struct.unpack('<4sIII',f.read(16))

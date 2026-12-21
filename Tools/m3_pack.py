@@ -1,7 +1,8 @@
 """Blender 4.4 background conversion, PLATEAU LOD1 + GSI RailCL."""
 import sys,json,struct,ctypes as ct, math
 from pathlib import Path
-m4="--m4" in sys.argv
+m45="--m45" in sys.argv
+m4=m45 or "--m4" in sys.argv
 compare=m4 or any(x in sys.argv for x in ("--o-base","--o-update"))
 corrected=m4 or "--o-update" in sys.argv
 if not compare:import bpy
@@ -22,7 +23,7 @@ if compare:
     out=folder/'Comparison'/('base.m3pack' if not corrected else 'revised.m3pack')
     out.parent.mkdir(exist_ok=True)
     if m4:
-        out=folder/'M4'/'stations.m3pack'
+        out=(Path('Local/M45') if m45 else folder/'M4')/'stations.m3pack'
         out.parent.mkdir(exist_ok=True)
 else:
     dll=ct.CDLL(str(next(Path(bpy.utils.resource_path("LOCAL")).rglob('libextern_draco.dylib'))))
@@ -659,8 +660,16 @@ for i,j in [(5,4),(6,7)]:
 from m3_wayside import signals,ats_sites
 detail.service_strip(beam,point,emit,ground,boundary,120,4952,
                      [h.metre for h in signals]+list(poles))
-for t in ats_sites:
-    detail.transponder(along,0,t)
+if m45:
+    # Match the in-cab beacon distances on each driving path.
+    for road,sites in [(0,[39,340,1030,2490,2760,3790,4510,4975,5157,5375]),
+                       (up,[93,607,1030,2490,2760,3790,4510,4975,5375])]:
+        for t in sorted({s-d for s in sites for d in (900,600,180,30) if s>d}):
+            detail.transponder(along,road,t)
+    detail.transponder(along,0,4750)
+else:
+    for t in ats_sites:
+        detail.transponder(along,0,t)
 for z in range(90,4940,160):
     x=lateral(active(z)[-1],z)+2.2
     beam(x,-.19,z,1,.52,z+1,0x83827a)
@@ -725,7 +734,7 @@ from m3_traffic import export as export_traffic
 clearance=np.array([point(x,0,t)[::2] for t in range(0,5501,2)
                     for x in [lateral(r,t) for r in active(t)]+([branch(t)] if 322<=t<1320 else [])])
 bridges=build_bridges(point,clearance,quad,casters)
-if m4 or not compare:export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],roads[7],negishi[1],bridges)
+if not m45 and (m4 or not compare):export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],roads[7],negishi[1],bridges)
 # Flyover. Leave the through tracks clear below the blue steel spans.
 def level(t):
     return 10.4*ease(t,480,932)
@@ -761,7 +770,7 @@ for z in range(480,1320,4):
         beam(x,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
 if corrected:correction.divergence(track,beam,lateral,negishi,branch,overhead)
 from m3_wayside import build as build_wayside
-build_wayside(beam,point,emit,casters,lateral,elevation,poles,corrected,m4)
+build_wayside(beam,point,emit,casters,lateral,elevation,poles,corrected,m4,m45)
 for x,y,s,w,h,end in columns:
     for t in np.linspace(s,end,5):
         tracks=[(lateral(r,max(-40,t)),elevation(r,max(-40,t))) for r in active(t)]
