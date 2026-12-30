@@ -15,9 +15,10 @@ plans=[
  (189344167,3,8,False,[(-24,4452),(21,4451)]),
  (525291166,5,9,False,[(-52,5244),(-47,5337),(-43.6,5361),(-18,5369),(21,5382),(25,5384),(24,5396)])]
 
-def build(point,tracks,quad,dst):
+def build(point,tracks,quad,dst,ring=False,entry=False):
     traffic=[]
     for way,w,h,cars,knots in plans:
+        if entry and way==189344167: knots=[(-19.9,4452),(15.8,4451)]
         p=np.array([point(x,h,t) for x,t in knots])
         if way==125845204:
             # Opposite carriageway 377816369, shared slab and sidewalks.
@@ -33,16 +34,23 @@ def build(point,tracks,quad,dst):
             path[:,1]-=np.maximum(0,65-np.minimum(u,u[-1]-u))*.055
         right=np.cross(np.gradient(path,axis=0),[0,1,0])
         right/=np.linalg.norm(right,axis=1)[:,None]
-        def strip(x,y,width,depth,color,start=0,stop=len(path)-1):
+        def strip(x,y,width,depth,color,start=0,stop=len(path)-1,post=False):
             corners=[path+right*(x+dx*width/2)+[0,y+dy*depth/2,0] for dx,dy in [(-1,-1),(-1,1),(1,1),(1,-1)]]
+            if post:
+                assert stop==start+1
+                for row in corners:
+                    row[stop]=row[start]+.04*(row[stop]-row[start])
             for a,b in zip(corners,corners[1:]+corners[:1]):
                 for i in range(start,stop):quad(dst,a[i],a[i+1],b[i+1],b[i],color)
             for i in (start,stop):quad(dst,*(a[i] for a in corners),color)
         strip(0,-.45,w,.9,0x686f76)
         for s in (-1,1):
-            strip(s*(w/2-.14),.43,.27,.86,0xbac0bf)
+            # Keep a landing opening on the south-west and north-east sides.
+            landing=entry and way==189344167
+            span=(2 if landing and s<0 else 0,len(path)-1-(2 if landing and s>0 else 0))
+            strip(s*(w/2-.14),.43,.27,.86,0xbac0bf,*span)
             strip(s*(w/2-.28),-.84,.49,.89,0x44708a)
-            strip(s*(w/2-.12),.96,.12,.15,0x929fa4)
+            strip(s*(w/2-.12),.96,.12,.15,0x929fa4,*span)
             if cars:
                 strip(s*(w/2-.57),.013,.11,.02,0xe3e1d5)
                 traffic.append((path+right*s*w*.22,s))
@@ -66,7 +74,13 @@ def build(point,tracks,quad,dst):
             strip(0,-1.34,w*.82,.88,0xa9aca9,i,i+1)
         assert len(piers)>=2 and np.isfinite(path).all(),way
         assert max(np.linalg.norm(np.diff(path,axis=0),axis=1))<2.1
-        if way in (189366475,189344167):
+        if ring and way==125845204:
+            from m46_ring import ring_road
+            ring_road(strip,path,w,piers)
+        if entry and way in (266066957,189344167):
+            from m46_entry import overpass
+            overpass(way,strip,path,w,piers)
+        elif way in (189366475,189344167):
             for j,sign in [(0,1),(-1,-1)]:
                 a=path[j]
                 for k in range(40):

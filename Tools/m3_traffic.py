@@ -42,6 +42,9 @@ def furnished(series,role):
 def vehicle(model):
     from m3_stock import IMPORTED
     series,_,role=model.partition(':')
+    if series == '261' and role.isdecimal():
+        from m3_saphir import mesh
+        return mesh(role)
     from m3_commuter import PROFILES
     if series in PROFILES:
         role={'front':'01','coach':'02','motor':'03','green':'08',

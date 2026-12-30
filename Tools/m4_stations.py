@@ -34,7 +34,7 @@ def taper(osm):
 # Both underground stairs follow the bridge flight from Ofuna. Leave the bridge piers clear.
 wells=((5212,5226,1),(5250,5264,-1))
 
-def underground(beam,section):
+def underground(beam,section,wells=wells):
     for a,b,d in wells:
         x=section((a+b)/2)[0]
         for i in range(35):

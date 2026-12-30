@@ -31,7 +31,10 @@ public struct WindowSample: Sendable {
         }
         // Fourth style code is reserved for the Yokosuka E235 scenario.
         data.append((line == .yokosuka ? 3 : style.rawValue) | (lighting << 2))
-        withUnsafeBytes(of: occupied.littleEndian) { data.append(contentsOf: $0) }
+        // Phase 7 is unused (the special indicator cycles through 1...5).
+        // JK uses cab supervision and has no wayside occupancy word.
+        let wireState: UInt32 = line == .keihin ? 0x70000000 : occupied
+        withUnsafeBytes(of: wireState.littleEndian) { data.append(contentsOf: $0) }
         return data
     }
 
@@ -43,8 +46,10 @@ public struct WindowSample: Sendable {
             let raw = packet.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1+i*8, as: UInt64.self) }
             return Double(bitPattern: UInt64(littleEndian: raw))
         }
-        self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style, lighting:packet[49] >> 2, line:code == 3 ? .yokosuka : .tokaido, occupied: packet.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 50, as: UInt32.self)) })
-        guard (0...150).contains(speed), time.isFinite, epoch.isFinite, (0...6000).contains(meters),
+        let state = packet.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 50, as: UInt32.self)) }
+        let jk = state == 0x70000000
+        self.init(time:field(0), meters:field(1), lateral:field(2), aspect:field(3), epoch:field(4), speed:field(5), style:style, lighting:packet[49] >> 2, line:jk ? .keihin : code == 3 ? .yokosuka : .tokaido, occupied: jk ? 0 : state)
+        guard (0...150).contains(speed), time.isFinite, epoch.isFinite, (0...(line == .tokaido ? 46200.0 : 51000.0)).contains(meters),
               (-2...2).contains(lateral), (0.01...100).contains(aspect) else { return nil }
     }
 }

@@ -129,7 +129,7 @@ import Testing
 }
 
 @Test func formationLayoutsAndLights() {
-    for profile in TrainProfile.allCases {
+    for profile in TrainProfile.suburban {
         for choice in Formation.allCases {
             let cars = choice.cars(profile)
             let mainCount = profile == .e235 ? 11 : 10
@@ -198,7 +198,7 @@ import Testing
 }
 
 @Test func allFormationsFitBothPlatforms() {
-    for profile in TrainProfile.allCases {
+    for profile in TrainProfile.suburban {
         for formation in Formation.allCases {
             let cars = formation.cars(profile).count
             let length = PracticeRun.formationLength(profile: profile, cars: cars)
@@ -213,7 +213,7 @@ import Testing
 }
 
 @Test func formationPowerAndBlending() {
-    for profile in TrainProfile.allCases {
+    for profile in TrainProfile.suburban {
         for formation in Formation.allCases {
             let cars = formation.cars(profile)
             let kw = cars.filter(\.motor).count * 4 * profile.motorKW

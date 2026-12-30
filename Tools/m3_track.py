@@ -1,6 +1,12 @@
 """Shared track cross sections in metres for the M3 pack and Blender."""
 BALLAST, CROWN, OXIDE, CONCRETE, PLATE = 10,15,16,17,18
 HALF_SPACING=.567
+SLEEPER=((-1.12,-.19),(-1.12,-.143),(1.12,-.143),(1.12,-.19))
+SLEEPER_LENGTH=.22
+
+def bed_profile(wide=0):
+    return [(-1.74-wide,-.445),(-1.23-wide,-.184),(1.23+wide,-.184),(1.74+wide,-.445)]
+
 # Open underside, head width 67 mm. Keep the running plane at zero.
 RAIL=((-0.064,-.142),(-.064,-.132),(-.009,-.118),(-.009,-.043),
       (-.0335,-.034),(-.0335,-.006),(-.024,0),(.024,0),(.0335,-.006),
@@ -26,7 +32,7 @@ class Track:
 
     def bed(self,path,a,b):
         # Keep the toe below the common formation, even on canted curves.
-        self.strip(path,a,b,[(-1.74,-.445),(-1.23,-.184),(1.23,-.184),(1.74,-.445)],
+        self.strip(path,a,b,bed_profile(),
                    [(0x73675f,BALLAST),(0x867970,BALLAST),(0x73675f,BALLAST)])
 
     def sleeper(self,path,t):
@@ -36,8 +42,8 @@ class Track:
         def edge(u):
             c,h,k=path(u)
             return [self.point(c+w,h+k*w+z,u) for w,z in
-                    ((-1.12,-.19),(-1.12,-.143),(1.12,-.143),(1.12,-.19))]
-        a,b=edge(t),edge(t+.22)
+                    SLEEPER]
+        a,b=edge(t),edge(t+SLEEPER_LENGTH)
         self.quad(a[1],a[2],b[2],b[1],shade,CONCRETE)
         self.quad(*a,0x625b54,CONCRETE)
         self.quad(*reversed(b),0x625b54,CONCRETE)

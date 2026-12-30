@@ -100,29 +100,45 @@ def optics(scene,sun,sky,background,altitude,t):
                     node.inputs[0].default_value=(.65-.24*t,.49+.11*t,.38+.44*t,1)
                     node.inputs[1].default_value=.018+day*(.52+.43*t)
     # Keep the original image dominant. Only very bright sources bloom.
-    scene.use_nodes=True
-    nodes=scene.node_tree.nodes
-    links=scene.node_tree.links
+    if bpy.app.version >= (5,0,0):
+        if not scene.compositing_node_group:
+            group=bpy.data.node_groups.new('Ofuna optics','CompositorNodeTree')
+            scene.compositing_node_group=group
+            group.interface.new_socket(name='Image',in_out='OUTPUT',socket_type='NodeSocketColor')
+            group.nodes.new('CompositorNodeRLayers')
+            group.nodes.new('NodeGroupOutput')
+        graph=scene.compositing_node_group
+    else:
+        scene.use_nodes=True
+        graph=scene.node_tree
+    nodes=graph.nodes
+    links=graph.links
     glare=nodes.get('Ofuna lens')
     if not glare:
         glare=nodes.new('CompositorNodeGlare')
         glare.name='Ofuna lens'
-        glare.glare_type='FOG_GLOW'
-        glare.quality='HIGH'
+        if glare.inputs.get('Type'):
+            glare.inputs['Type'].default_value='Fog Glow'
+            glare.inputs['Quality'].default_value='High'
+        else:
+            glare.glare_type='FOG_GLOW'
+            glare.quality='HIGH'
         source=next(n for n in nodes if n.type=='R_LAYERS')
-        result=next(n for n in nodes if n.type=='COMPOSITE')
+        result=next(n for n in nodes if n.type in ('COMPOSITE','GROUP_OUTPUT'))
         glare.location=(50,0)
         result.location=(560,0)
         links.new(source.outputs['Image'],glare.inputs['Image'])
-        lift=nodes.new('CompositorNodeMixRGB')
+        modern=bpy.app.version >= (5,0,0)
+        lift=nodes.new('ShaderNodeMix' if modern else 'CompositorNodeMixRGB')
+        if modern:lift.data_type='RGBA'
         lift.name='Ofuna shadow floor'
         lift.blend_type='ADD'
         lift.location=(310,0)
-        links.new(glare.outputs['Image'],lift.inputs[1])
-        links.new(lift.outputs[0],result.inputs['Image'])
+        links.new(glare.outputs['Image'],lift.inputs[6 if modern else 1])
+        links.new(lift.outputs[2 if modern else 0],result.inputs['Image'])
     lift=nodes['Ofuna shadow floor']
     lift.inputs[0].default_value=day
-    lift.inputs[2].default_value=(.002,.0025,.0034,1)
+    lift.inputs[7 if lift.bl_idname=='ShaderNodeMix' else 2].default_value=(.002,.0025,.0034,1)
     if glare.inputs.get('Threshold'):
         glare.inputs['Threshold'].default_value=2.2
         glare.inputs['Strength'].default_value=.065

@@ -134,6 +134,7 @@
 				A0000000000000000000001B /* Sources */,
 				A0000000000000000000001C /* Frameworks */,
 				A0000000000000000000001D /* Resources */,
+				A000000000000000000000A1 /* Bundle train models */,
 			);
 			buildRules = (
 			);
@@ -160,6 +161,7 @@
 				A00000000000000000000031 /* Sources */,
 				A00000000000000000000032 /* Frameworks */,
 				A00000000000000000000033 /* Resources */,
+				A000000000000000000000A2 /* Bundle train models */,
 			);
 			buildRules = (
 			);
@@ -229,6 +231,41 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A000000000000000000000A1 /* Bundle train models */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/Tools/bundle_traffic.sh",
+                "$(SRCROOT)/Tools/bundle_routes.py",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TrainSimKit_TrainSimGraphics.bundle",
+			);
+			name = "Bundle train models";
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/Tools/bundle_traffic.sh\"";
+		};
+		A000000000000000000000A2 /* Bundle train models */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/Tools/bundle_traffic.sh",
+                "$(SRCROOT)/Tools/bundle_routes.py",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TrainSimKit_TrainSimGraphics.bundle",
+			);
+			name = "Bundle train models";
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/Tools/bundle_traffic.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A0000000000000000000001D /* Resources */ = {

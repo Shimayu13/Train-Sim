@@ -42,13 +42,13 @@ private func pathData() throws -> Data {
 
 @Test func switchLineWithoutChangingStyle() throws {
     var buffer = WindowBuffer()
-    for line in PracticeLine.allCases {
-        let sample = WindowSample(time:line == .tokaido ? 1 : 1.03,meters:line == .tokaido ? 300 : 0,
+    for (index,line) in PracticeLine.allCases.enumerated() {
+        let sample = WindowSample(time:1 + Double(index)*0.03,meters:line == .tokaido ? 300 : 0,
                                   lateral:-0.65,aspect:2,epoch:0,style:.e235,lighting:63,line:line)
         let decoded = try #require(WindowSample(packet:sample.packet(5)))
         #expect(decoded.style == .e235 && decoded.line == line && decoded.lighting == 63)
         buffer.append(decoded)
     }
     #expect(buffer.samples.count == 1)
-    #expect(buffer.display(at:1.12)?.line == .yokosuka)
+    #expect(buffer.display(at:1.12)?.line == .keihin)
 }

@@ -296,3 +296,35 @@ import SwiftUI
     let sample = WindowSample(time:1,meters:5375.25,lateral:-0.65,aspect:2,epoch:1)
     #expect(WindowSample(packet:sample.packet(1))?.meters == sample.meters)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["TRAINSIM_PAD_STALL_TEST"] == "1"))
+@MainActor func viewportColdStart() async throws {
+    let mac = CabLink(viewport:true), pad = CabLink(viewport:true)
+    defer { mac.close(); pad.close() }
+    mac.listen()
+    pad.join(mac.code)
+    for _ in 0..<150 where mac.phase != .approval {
+        try await Task.sleep(for:.milliseconds(60))
+    }
+    try #require(mac.phase == .approval)
+    mac.approve()
+    for _ in 0..<150 where pad.phase != .driving {
+        try await Task.sleep(for:.milliseconds(60))
+    }
+    try #require(pad.phase == .driving)
+    // Synchronous renderer setup delays Network.framework callbacks on the main queue.
+    func prepareRenderer() { Thread.sleep(forTimeInterval:1.4) }
+    prepareRenderer()
+    try await Task.sleep(for:.milliseconds(400))
+    try #require(mac.phase == .driving && pad.phase == .driving)
+    mac.publish(WindowSample(time:ProcessInfo.processInfo.systemUptime,meters:12000,lateral:0,aspect:2,epoch:0))
+    for _ in 0..<50 where pad.geometry == nil {
+        try await Task.sleep(for:.milliseconds(40))
+    }
+    #expect(pad.geometry?.meters == 12000)
+    pad.close()
+    for _ in 0..<50 where mac.phase != .idle {
+        try await Task.sleep(for:.milliseconds(40))
+    }
+    #expect(mac.phase == .idle)
+}

@@ -35,10 +35,20 @@ float3 relativePoint(float3 p,float4 pose,float4 profile) {
     return float3((x+profile.z*vertical)*scale.y,(vertical-profile.z*x)*scale.y,(z+profile.y*y)*scale.x);
 }
 // Material codes 32..127 encode passenger group and bend weight. UV atlases use bit 7.
-float3 passengerPose(RoutePoint v,float2 crowd) {
+// Packed facade UVs share tags with crowd ranks. Passenger triangles
+// have a constant pigment, even when their bend weights differ.
+bool facadeUV(device const RoutePoint *points,uint id) {
+    uint tag=points[id].tint.w;
+    if(tag<37u || (tag>40u && tag<45u) || tag>47u) return false;
+    uint i=id-id%3u;
+    uint a=as_type<uint>(points[i].tint), b=as_type<uint>(points[i+1].tint);
+    uint c=as_type<uint>(points[i+2].tint);
+    return (a>>24)==tag && (b>>24)==tag && (c>>24)==tag && (a!=b || a!=c);
+}
+float3 passengerPose(RoutePoint v,float2 crowd,bool facade) {
     float3 p=float3(v.position);
     uint code=v.tint.w;
-    if(code<32 || code>=128) return p;
+    if(facade || code<32 || code>=128) return p;
     uint group=code&15u;
     if(float(group)>=crowd.y) return float3(0.0);
     float bend=float((code-32u)>>4)*.2;
@@ -53,7 +63,8 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
                                constant float4 &mapping [[buffer(2)]],constant float4 &pose [[buffer(4)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]],constant uchar *lights [[buffer(8)]]) {
     RoutePoint v=points[id];
     float3x3 basis=float3x3(vehicle[0].xyz,vehicle[1].xyz,vehicle[2].xyz);
-    float3 rotated=basis*passengerPose(v,crowd);
+    bool mapped=facadeUV(points,id);
+    float3 rotated=basis*passengerPose(v,crowd,mapped);
     float3 world=rotated+vehicle[3].xyz;
     // Subtract the camera before adding small vehicle details at km-scale
     // world coordinates. Static track geometry uses the identity transform.
@@ -65,14 +76,16 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
     uint surface=(bits>>31)!=0 ? 4u+((bits>>30)&1u) : uint(v.tint.w);
     if(surface>=32) surface=0;
     // M4.5 lens tag: slot, white relay flag and allowed aspects.
-    if ((bits>>16)==0x16fau) {
-        uint lamp=lights[(bits>>8)&31u];
-        bool lit=(bits&lamp)!=0;
+    uint tag=bits>>16;
+    bool glow=tag==0x16fcu || tag==0x16fdu;
+    if (tag==0x16fau || tag==0x16fcu) {
+        uint lamp=lights[min((bits>>8)&255u,127u)];
+        bool lit=(bits&lamp)!=0 || (glow && ((bits>>8)&255u)==31u);
         uint rgb=!lit?0x111b22u:(bits&32u)?0xfffceau:
                  lamp==4u?0xff3524u:(bits&64u)?0x27ffabu:0xffbb28u;
         surface=lit?8u:22u;
         v.tint.xyz=uchar3(rgb&255u,(rgb>>8)&255u,rgb>>16);
-    } else if ((bits>>16)==0x16fbu) {
+    } else if (tag==0x16fbu || tag==0x16fdu) {
         uint phase=lights[31];
         uint index=bits&7u;
         bool lit=phase>0 && (index==phase-1 || index==phase%5);
@@ -81,6 +94,15 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
         v.tint.xyz=uchar3(rgb&255u,(rgb>>8)&255u,rgb>>16);
     }
     float2 uv=float2(bits&32767u,(bits>>15)&32767u)/32767.;
+    if(glow) {
+        // Triangle fans store the lens centre first. Keep a minimum apparent
+        // light radius at distance without scaling the housing or dark lamps.
+        surface=surface==8 ? 35u : 36u;
+        uv=float2(id%3u==0 ? 0.f:1.f,tag==0x16fdu ? 1.f:0.f);
+        float3 delta=basis*(float3(v.position)-float3(points[id-id%3u].position));
+        float gain=smoothstep(55.f,320.f,p.z)*1.7f;
+        front+=cabFocal(camera.x)*float2(dot(delta.xz,float2(pose.w,-pose.z)),camera.w*delta.y)*gain;
+    }
     // Metres in vehicle space keep the window tint and the brushed finish
     // attached to the coach as it travels along the route.
     if(surface==13 || surface==14 || surface==20) uv=float2(v.position.z,v.position.y);
@@ -91,6 +113,18 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
     } else if(bits==0x91c84bu || bits==0x00845du || bits==0x203c91u ||
               bits==0xf4e5bfu || bits==0x0091d0u || bits==0xe76b1du || bits==0x1f8341u)
         surface=33;
+    if((bits&0xffffff00u)==0x0d00f100u) surface=42u+(bits&3u);
+    if(bits==0x91c84cu) { surface=41; uv=float2(v.position.x,v.position.y); }
+    if(mapped) {
+        surface=bits>>24;
+        float2 pixel=float2(bits&4095u,(bits>>12)&4095u);
+        if(surface==37 || surface>=45) {
+            // Four pages preserve texel precision with two 12-bit coordinates.
+            uint page=surface==37 ? 0u : surface-44u;
+            uv=(pixel+.5f+4096.f*float2(page&1u,page>>1))/8192.f;
+            surface=37;
+        } else uv=pixel/256.f;
+    }
     if(surface==23 || surface==24)
         uv=float2(bits&4095u,(bits>>12)&4095u)/256.f;
     // Reuse the free UV channel for track-local metres. Every range starts at
@@ -99,6 +133,9 @@ vertex TrackVertex trackVertex(uint id [[vertex_id]],constant float4 &camera [[b
         uint paintCode=bits&0xffffffu;
         uint corner=id%3u, base=id-corner;
         uv.x=4.f;
+        // A4 formation shades. Keep bed coordinates for the running rails.
+        uv.y = surface==10 && (paintCode==0x918578u || paintCode==0x776f64u ||
+                                paintCode==0x998f84u) ? 1.f : 0.f;
         bool bed=surface==10 && paintCode==0x867970u;
         bool tie=surface==17 && (paintCode==0x9d978eu || paintCode==0xa59e93u ||
             paintCode==0x99938au || paintCode==0xada69au);
@@ -153,7 +190,7 @@ float3 corridorSpace(float3 p,float4 center,float3 L) {
 vertex float4 corridorVertex(uint id [[vertex_id]],device const RoutePoint *points [[buffer(1)]],
         constant float4 &sun [[buffer(2)]],constant float4 &center [[buffer(3)]],
         constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]]) {
-    float3 p=(vehicle*float4(passengerPose(points[id],crowd),1)).xyz;
+    float3 p=(vehicle*float4(passengerPose(points[id],crowd,facadeUV(points,id)),1)).xyz;
     return float4(corridorSpace(p,center,sun.xzy),1);
 }
 float corridorLight(float3 p,float3 n,float3 L,float4 center,depth2d<float> map) {
@@ -195,9 +232,16 @@ float3 coachInterior(float2 uv,float3 view,float day,float aa) {
 fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east [[texture(4)]], texture2d<float> west [[texture(5)]], texture2d<float> balconyTile [[texture(6)]], texture2d<float> concrete [[texture(7)]],
         texture2d<float> houses [[texture(9)]], texture2d<float> city [[texture(10)]],
         texture2d<float> soil [[texture(11)]], texture2d<float> leaves [[texture(12)]],
-        texture2d<float> spray [[texture(13)]],
+        texture2d<float> spray [[texture(13)]], texture2d<float> plateau [[texture(14)]],
         depth2d<float> corridor [[texture(8)]], constant float4 &center [[buffer(3)]], constant float4 &sun [[buffer(0)]]) {
     Daylight d=daylight(sun);
+    // Below the Shinagawa portal, tunnel lighting replaces the sky horizon.
+    if (center.z > 30900.f && center.y < -7.f) {
+        float underground=smoothstep(7.f,12.f,-center.y);
+        d.horizon=mix(d.horizon,float3(.037f,.043f,.05f),underground);
+        d.ambient=mix(d.ambient,float3(.49f,.50f,.52f),underground);
+        d.direct*=1.f-underground;
+    }
     // Keep the distant terrain visible beyond the foreground haze.
     bool ridge = in.kind == 30 && distance(in.color,float3(82,106,80)/255.f)<.003f;
     bool backdrop = ridge || in.kind==1 || in.kind==2 || in.kind==6 || in.kind==27;
@@ -209,6 +253,17 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     // Use a longer clear-air transition; retain visibility falloff in rain and fog.
     if(!backdrop && sun.w==0)
         fog=mix(fog,smoothstep(28.f,468.f,in.distance),d.direct);
+    if(in.kind==36) discard_fragment();
+    if(in.kind==35) {
+        float r=in.atlasUV.x;
+        float boost=1.f-d.day+.55f*in.atlasUV.y+(sun.w==2?.35f:0.f);
+        float core=1.f-smoothstep(.27f,.53f,r);
+        float halo=(.28f+.24f*boost)*exp(-3.f*r*r)*(1.f-smoothstep(.7f,1.f,r));
+        float visibility=1.f-smoothstep(130.f,660.f,in.distance*sqrt(d.haze));
+        float a=saturate(core+halo)*visibility;
+        if(a<.012f) discard_fragment();
+        return float4(saturate(in.color*1.3f+.13f*core),a);
+    }
     float3 face=cross(dfdx(in.sight),dfdy(in.sight));
     face*=rsqrt(max(dot(face,face),1.e-20f));
     if(dot(face,in.sight)>0) face=-face;
@@ -232,8 +287,21 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
     float3 paint=in.color;
     float3 highlight=0;
     float3 emission=0;
-    if(in.kind==32 || in.kind==33) {
-        if(in.kind==32) {
+    if(in.kind==32 || in.kind==33 || (in.kind>=41 && in.kind<=44)) {
+        float3 lime=float3(145,200,75)/255.f;
+        if(in.kind>=42) {
+            float z=in.kind==44 ? -in.atlasUV.x : in.atlasUV.x;
+            float y=in.atlasUV.y;
+            float dx=in.kind==42 ? abs(abs(abs(z)-4.94f)-2.47f) :
+                min(min(abs(z+7.38f),abs(z+2.44f)),min(abs(z-2.50f),abs(z-6.10f)));
+            float aa=clamp(fwidth(z),.002f,.24f);
+            float door=(1.f-smoothstep(.65f-aa,.65f+aa,dx))*smoothstep(1.11f,1.14f,y);
+            float fade=1.f-smoothstep(3.10f,3.54f,y);
+            float dotRadius=length(fract(float2(z,y)*26.f)-.5f);
+            float pattern=1.f-smoothstep(.72f*fade-.06f,.72f*fade+.06f,dotRadius);
+            float ink=mix(pattern,fade,smoothstep(.006f,.025f,aa));
+            paint=mix(float3(.67,.68,.69),lime,door*ink);
+        } else if(in.kind==32 || in.kind==41) {
             float2 uv=in.atlasUV;
             float2 grid=float2(uv.x+uv.y,uv.y-uv.x)*14.73f;
             float aa=max(.001f,fwidth(grid.x));
@@ -241,7 +309,8 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
             float r=length(fract(grid)-.5f);
             float dots=1.f-smoothstep(.7071f*coverage-.5f*aa,.7071f*coverage+.5f*aa,r);
             dots=mix(dots,coverage,smoothstep(.18f,.65f,aa));
-            paint=mix(paint,float3(32,60,145)/255.f,dots);
+            paint=in.kind==41 ? mix(float3(.095,.11,.12),lime,dots)
+                              : mix(paint,float3(32,60,145)/255.f,dots);
         }
         float3 ray=normalize(in.sight);
         float gloss=.035f+.19f*pow(1.f-saturate(dot(-ray,face)),5.f);
@@ -343,11 +412,59 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float3 leaf=leaves.sample(tiled,uv/2.5f).rgb;
         paint*=.37f+leaf*1.04f;
         face=normalize(face+float3(0,.35,0));
-    } else if(in.kind==23 || in.kind==24) {
+    } else if(in.kind==37) {
+        constexpr sampler photo(filter::linear,mip_filter::linear,address::clamp_to_edge);
+        // Four replicated edge texels protect bilinear taps through mip 2.
+        float2 uv=in.atlasUV;
+        float footprint=max(length(dfdx(uv)),length(dfdy(uv)))*float(plateau.get_width());
+        float lod=clamp(log2(max(1.f,footprint)),0.f,2.f);
+        paint=plateau.sample(photo,uv,level(lod)).rgb;
+    } else if(in.kind==23 || in.kind==24 || (in.kind>=38 && in.kind<=40)) {
         constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
         float2 uv=float2(in.atlasUV.x,1.f-in.atlasUV.y);
         paint=(in.kind==23 ? houses.sample(tiled,uv) : city.sample(tiled,uv)).rgb;
         float glass=smoothstep(.018f,.075f,paint.b-paint.r);
+        if(in.kind>=38) {
+            // Whole numbers of bays per repeat preserve the packed UV seams.
+            bool curtain=in.kind==38, ribbon=in.kind==39;
+            float2 grid=uv*float2(curtain ? 8.f : 4.f,4.f);
+            float2 edge=abs(fract(grid)-.5f);
+            float2 aa=clamp(fwidth(grid)*.5f,.002f,.48f);
+            float2 opening=curtain ? float2(.462,.424) :
+                           ribbon ? float2(.483,.296) : float2(.314,.29);
+            float2 pane=1.f-smoothstep(opening-aa,opening+aa,edge);
+            float2 blur=smoothstep(.22f,.7f,aa);
+            pane=mix(pane,opening*2.f,blur);
+            glass=pane.x*pane.y;
+            float3 wall=curtain ? float3(.28,.32,.35) :
+                        ribbon ? float3(.82,.79,.72) : float3(.59,.425,.335);
+            float joint=1.f-smoothstep(.465f-aa.y,.465f+aa.y,edge.y);
+            wall*=.76f+.24f*joint;
+            float3 window=curtain ? float3(.18,.32,.405) : float3(.19,.24,.275);
+            paint=mix(wall,window,glass)*(.86f+.24f*paint.g);
+        }
+        // A constant tint per wall plane, with diffuse grime underneath sills.
+        if(in.world.z>5290.f) {
+            float2 plane=normalize(face.xz+float2(.00001f));
+            float tone=.5f+.5f*sin(dot(plane,in.world.xz)*.63f);
+            float3 finish=mix(float3(.73,.78,.82),float3(1.03,.95,.84),tone);
+            float wash=concrete.sample(tiled,in.world.xz*.21f+in.world.y*.034f).g;
+            paint*=mix(finish*(.89f+.22f*wash),float3(1),glass);
+            // Break up repeated bays with variations in blinds and glass.
+            // The seed stays in world space across 16-tile UV packing seams.
+            float2 bay=floor(float2(dot(plane.yx*float2(1,-1),in.world.xz)/2.9f,in.world.y/3.15f));
+            float seed=fract(sin(dot(bay,float2(14.17f,6.53f)))*1234.5f);
+            float close=1.f-smoothstep(55.f,165.f,in.distance);
+            float blind=smoothstep(.73f,.83f,seed);
+            paint=mix(paint,paint*mix(.69f,1.16f,seed)+float3(.12f,.105f,.08f)*blind,glass*close);
+            float aging=concrete.sample(tiled,in.world.xy*.025f+in.world.z*.029f).r;
+            float north=smoothstep(12500.f,12800.f,in.world.z);
+            paint*=mix(1.f,.84f+.28f*aging,(1.f-glass)*close*(1.f-.8f*north));
+            // Cleaner sunlit cladding and sky fill, preserving photographic LOD2.
+            float3 cladding=paint*float3(1.08,1.09,1.10)+float3(.058,.056,.051);
+            float3 glazing=paint*.96f+float3(.024,.041,.06);
+            paint=mix(paint,mix(cladding,glazing,glass),north);
+        }
         float fresnel=pow(1.f-saturate(dot(-normalize(in.sight),face)),4.f);
         float3 reflected=reflect(normalize(in.sight),face);
         float skyWeight=smoothstep(-.12f,.42f,reflected.y);
@@ -392,7 +509,7 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float2 uv=normal.y>max(normal.x,normal.z) ? in.world.xz :
                   float2(normal.x>normal.z ? in.world.z : in.world.x,in.world.y);
         float grit=concrete.sample(tiled,uv/3.8).g;
-        paint*=.55+.94*grit;
+        paint*=mix(.55f+.94f*grit,.81f+.42f*grit,smoothstep(12500.f,12800.f,in.world.z));
     } else if(in.kind==10 || (in.kind>=15 && in.kind<=18)) {
         constexpr sampler tiled(filter::linear,mip_filter::linear,address::repeat);
         float2 uv=in.world.xz+float2(.4,.7)*in.world.y;
@@ -406,6 +523,16 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
             highlight=sky*(.13f+.28f*grazing)
                      +d.tint*direct*pow(saturate(dot(r,L)),84.f)*1.25f;
         } else if(in.kind==10) {
+            if(in.atlasUV.y>.5f) {
+                // Break up longitudinal colour bands without adding another atlas.
+                float2 q=in.world.xz;
+                float broad=soil.sample(tiled,float2(.043f*q.x+.026f*q.y,
+                                                    .043f*q.y-.026f*q.x)).g;
+                float fines=concrete.sample(tiled,q*.32f).g;
+                float patch=smoothstep(.26f,.66f,broad*.67f+fines*.33f);
+                float3 gravel=mix(float3(.46,.416,.378),float3(.68,.634,.571),patch);
+                paint=mix(gravel,paint,.12f);
+            }
             float2 p=in.world.xz*21.f;
             float fade=1.f-smoothstep(.32f,1.45f,max(length(dfdx(p)),length(dfdy(p))));
             paint*=.55f+.54f*grit;
@@ -476,6 +603,22 @@ fragment float4 trackFragment(TrackVertex in [[stage_in]], texture2d<float> east
         float3 nearSoil=soil.sample(tiled,uv/8.f).rgb;
         float3 cover=soil.sample(tiled,float2(uv.x+uv.y,uv.y-uv.x)/43.f).rgb;
         paint=nearSoil*(.61f+.86f*cover.g);
+        if(in.world.z>5290.f) {
+            float2 slopeUV=uv+float2(.42f,.74f)*in.world.y;
+            float3 scrub=leaves.sample(tiled,slopeUV/4.7f).rgb;
+            float patch=soil.sample(tiled,slopeUV/18.f).g;
+            float slope=1.f-smoothstep(.62f,.98f,abs(face.y));
+            float density=smoothstep(.23f,.62f,patch+.16f*slope);
+            float3 dry=paint*float3(1.09f,.92f,.81f);
+            float3 green=paint*float3(.62f,.82f,.69f)*(.66f+.86f*scrub.g);
+            paint=mix(dry,green,density);
+            // The central viaduct sits over paved lots rather than meadow.
+            if(distance(in.color,float3(119,122,114)/255.f)<.003f){
+                float3 paving=concrete.sample(tiled,uv/11.f).rgb;
+                float gravel=soil.sample(tiled,uv/2.7f).r;
+                paint=float3(.32f,.32f,.31f)+paving*.25f+gravel*.09f;
+            }
+        }
     }
     // Weathering is fixed to the world, with filtered detail fading at distance.
     if(in.distance<115.f && (in.kind==10 || in.kind==11 || in.kind==16 ||
@@ -586,7 +729,7 @@ float3 exteriorSpace(float3 p,float3 sun) {
 }
 vertex float4 exteriorVertex(uint id [[vertex_id]],device const RoutePoint *points [[buffer(1)]],
                             constant float4 &sun [[buffer(2)]],constant float4 &pose [[buffer(3)]],constant float4 &profile [[buffer(5)]],constant float2 &crowd [[buffer(6)]],constant float4x4 &vehicle [[buffer(7)]]) {
-    float3 p=relativePoint((vehicle*float4(passengerPose(points[id],crowd),1)).xyz,pose,profile);
+    float3 p=relativePoint((vehicle*float4(passengerPose(points[id],crowd,facadeUV(points,id)),1)).xyz,pose,profile);
     return float4(exteriorSpace(float3(p.x,p.z,p.y-1.05),sun.xyz),1);
 }
 float exteriorVisibility(float3 p,float3 sun,depth2d<float> map) {

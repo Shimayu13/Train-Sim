@@ -22,6 +22,16 @@ import Observation
     private var socket: NWConnection?
     private var watchdog: Task<Void,Never>?
     private var deadline = ContinuousClock.now
+    // Viewport setup compiles Metal pipelines synchronously on the main queue.
+    // Early echoes must not shorten this one-time grace period.
+    private var viewportStartup: ContinuousClock.Instant?
+    private func beginDriving() {
+        phase = .driving
+        let now = ContinuousClock.now
+        viewportStartup = viewport ? now + .seconds(15) : nil
+        deadline = viewportStartup ?? now + .seconds(1)
+    }
+
     private var sent: ContinuousClock.Instant?
     private static let service = "_trainsim._tcp"
     nonisolated static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
@@ -164,8 +174,7 @@ import Observation
 
     public func approve() {
         guard host, phase == .approval else { return }
-        phase = .driving
-        deadline = .now + .seconds(1)
+        beginDriving()
         send(.ready)
     }
 
@@ -256,12 +265,16 @@ import Observation
             alignment = PhotoAlignment(bytes:Array(data.dropFirst().prefix(6)))
             return
         }
-        guard let sample = WindowSample(packet:data), let kind = Kind(rawValue:data[0]) else { close(); return }
+        guard let sample = WindowSample(packet:data), let kind = Kind(rawValue:data[0]) else {
+            close("車窓データを読み取れません。MacとiPadのアプリのバージョンを確認してください")
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
         switch (host,phase,kind) {
         case (false,.waiting,.ready):
-            phase = .driving
+            beginDriving()
             send(.pulse)
+            return
         case (false,.driving,.marksOn), (false,.driving,.marksOff):
             photographing = kind == .marksOn
             if photographing { alignment = nil }
@@ -290,7 +303,10 @@ import Observation
             }
         default: close("車窓通信エラー"); return
         }
-        deadline = .now + .seconds(1)
+        // Only a round-trip echo refreshes the viewport link. Stale frames
+        // still expire independently in WindowBuffer after 240 ms.
+        let current = ContinuousClock.now
+        deadline = max(viewportStartup ?? current, current + .seconds(5))
     }
 
     private func read(_ connection: NWConnection) {
@@ -298,8 +314,14 @@ import Observation
         connection.receive(minimumIncompleteLength:length,maximumLength:length) { [weak self,weak connection] data,_,done,error in
             Task { @MainActor in
                 guard let self, let connection, self.socket === connection else { return }
-                guard !done, error == nil, let data, data.count == length,
-                      ContinuousClock.now < self.deadline else { self.close("通信終了"); return }
+                guard !done, error == nil, let data, data.count == length else {
+                    self.close("通信終了")
+                    return
+                }
+                guard ContinuousClock.now < self.deadline else {
+                    self.close("応答なし・再接続してください")
+                    return
+                }
                 if self.viewport {
                     self.receiveWindow(data)
                     if self.socket === connection { self.read(connection) }
@@ -355,6 +377,7 @@ import Observation
     }
 
     public func close(_ reason: String = "") {
+        viewportStartup = nil
         buffer = WindowBuffer()
         photographing = false
         alignment = nil

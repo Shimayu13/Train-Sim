@@ -1,0 +1,54 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>大船 → 東京 ｜ 前面展望比較</title>
+<style>
+body{font:16px/1.6 system-ui;background:#101921;color:#e9f1f6;margin:3vw}h1{font-size:24px}small,footer{color:#a5bac8}button,select,input,textarea{padding:9px;color:inherit;background:#20313e;border:1px solid #506576;border-radius:6px;font:inherit}button{cursor:pointer}a{color:#75dfd4}nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center}main{display:grid;grid-template-columns:1fr 1fr;gap:16px}img,canvas{display:block;width:100%;margin-top:7px}#slider{width:98%;accent-color:#66d2bc}#notes{width:97%}#warn{color:#f8c572}#pos{font-size:21px;font-weight:bold}section{margin:12px 0} @media(max-width:800px){main{grid-template-columns:1fr}}
+</style>
+<h1>大船 → 東京　上り前面展望</h1>
+<nav><select id="line"><option value="JT">東海道線</option><option value="JO">横須賀線</option></select><select id="station"></select><button id="prev">← 前</button><button id="next">次 →</button><span id="pos"></span></nav>
+<input id="slider" type="range" min="0" value="0">
+<div id="detail"></div><div id="warn"></div>
+<main><section>運転画面　<small id="count"></small><a id="full" target="_blank"> 拡大</a><img id="sim"></section>
+<section>実写プレビュー　<a target="_blank" id="yt"></a><canvas width="160" height="90" id="real"></canvas>
+<nav><button id="back">−10秒</button><button id="forward">＋10秒</button><button id="reset">推定に戻す</button><a id="jk" href="https://www.youtube.com/watch?v=9ySBHFQFXOg&t=2150s" target="_blank">東神奈川留置線の補助映像</a></nav></section></main>
+<small>実写は10秒間隔。停車場面を基準とした推定のため、隣接地点で同じ画像になることがあります。映像の挿入や速度変化でずれます。植生候補は描画前の頂点検査です。明部率は撮影時刻や露出にも左右されるため、差が55ポイント以上の地点を目視確認用に示します。</small>
+<section><textarea id="notes" rows="2" placeholder="比較メモ（この端末に保存。書き出しも可能）"></textarea>
+<nav><button id="save">この地点の時刻とメモを記録</button><button id="export">記録を書き出す</button><span id="status"></span></nav></section>
+<footer>横浜駅の樹木は東海道線17.5〜17.7 km、横須賀線の共用区間終端は25.845 km。距離は各線の大船起点。左右キーでも移動できます。</footer>
+<script>
+const all=__POINTS__, $=id=>document.getElementById(id), key="ofuna-100-v1"
+let rows,r,t,seq=0,records={}
+try{records=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
+function reference(offset=0){
+ t=offset?Math.max(0,t+offset):r.seconds
+ const tick=Math.round(t/10),tile=tick%25,img=new Image(),s=++seq,ctx=$("real").getContext("2d")
+ ctx.clearRect(0,0,160,90)
+ img.onload=()=>{if(s===seq)ctx.drawImage(img,(tile%5)*160,Math.floor(tile/5)*90,160,90,0,0,160,90)}
+ img.onerror=()=>{if(s===seq){ctx.fillStyle="white";ctx.fillText("公開ページで確認してください",10,45)}}
+ img.src='refs/'+r.line+Math.floor(tick/25)+'.jpg'
+ $("yt").textContent=new Date(t*1000).toISOString().slice(11,19)+(t===r.seconds?" 頃 ↗":" ↗")
+ $("yt").href=r.url.split('&t=')[0]+'&t='+t+'s'
+}
+function show(i){
+ i=Math.max(0,Math.min(i,rows.length-1));r=rows[i];$("slider").value=i
+ const note=records[r.line+r.m]
+ $("pos").textContent=(r.m/1000).toFixed(3)+" km　"+r.station
+ $("count").textContent=(i+1)+" / "+rows.length
+ $("detail").textContent="モデル標高 "+r.height+" m　勾配 "+r.grade+" ‰　区間内の植生候補 "+r.vertices+" 頂点"
+ $("warn").textContent=[r.check,r.light_review].filter(Boolean).join(" / ")
+ if(r.model_bright_pct!=null)$("detail").textContent+="　窓上部の明部率（実写 / モデル） "+r.preview_bright_pct+"% / "+r.model_bright_pct+"%"
+ $("full").href=$("sim").src=r.line+"/Local/M458/"+r.m+".jpg"
+ $("station").value=rows.findLastIndex((x,j)=>x.station&&j<=i)
+ $("notes").value=note?.memo||'';$("status").textContent=note?"記録あり":"未記録"
+ t=r.seconds;reference(note?note.seconds-r.seconds:0)
+}
+function init(){
+ rows=all.filter(x=>x.line===$("line").value);$("slider").max=rows.length-1
+ $("station").replaceChildren();rows.forEach((x,i)=>{if(x.station)$("station").add(new Option(x.station,i))});show(0)
+}
+$("line").onchange=init;$("station").onchange=e=>show(+e.target.value);$("slider").oninput=e=>show(+e.target.value)
+$("prev").onclick=()=>show(+$("slider").value-1);$("next").onclick=()=>show(+$("slider").value+1)
+$("back").onclick=()=>reference(-10);$("forward").onclick=()=>reference(10);$("reset").onclick=()=>reference()
+document.onkeydown=e=>{if(!["TEXTAREA","INPUT","SELECT"].includes(e.target.tagName)){if(e.key==="ArrowRight")$("next").click();if(e.key==="ArrowLeft")$("prev").click()}}
+$("save").onclick=()=>{records[r.line+r.m]={line:r.line,m:r.m,seconds:t,memo:$("notes").value};try{localStorage.setItem(key,JSON.stringify(records));$("status").textContent="記録済み"}catch{$("status").textContent="書き出して保存してください"}}
+$("export").onclick=()=>{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(records,null,2)],{type:"application/json"}));a.download="route100.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+init()
+</script></html>

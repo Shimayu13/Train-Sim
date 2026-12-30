@@ -17,9 +17,19 @@ CENTRES=(9.82,29.82,49.82,70.07,90.57,110.82,130.82,150.82,170.82,190.82,
 IMPORTED=('233-3000','231')
 
 def spacing(series,i):
+    if series == '261':
+        import m3_saphir
+        if m3_saphir.available():
+            return m3_saphir.spacing(i)
     return CENTRES[i]-CENTRES[0] if series in IMPORTED else 20*i
 
 def consist(series,n):
+    if series == '261':
+        import m3_saphir
+        if m3_saphir.available():
+            assert n == 8
+            yield from (f'261:{i:02}' for i in range(1, 9))
+            return
     from m3_commuter import PROFILES,members
     if series in PROFILES:
         yield from members(series,n)

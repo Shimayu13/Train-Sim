@@ -59,9 +59,10 @@ def configure(k,tree,shader,mesh,root,coords,colors,paint):
         link(cutout.outputs[0],output.inputs['Surface'])
         return
     if k in (23,24):
-        uv=mesh.uv_layers.new()
-        tile=np.column_stack((colors&4095,(colors>>12)&4095))/256
-        uv.data.foreach_set('uv',tile.astype('f').ravel())
+        if mesh is not None:
+            uv=mesh.uv_layers.new()
+            tile=np.column_stack((colors&4095,(colors>>12)&4095))/256
+            uv.data.foreach_set('uv',tile.astype('f').ravel())
         tex=image('HouseBays' if k==23 else 'CityBays')
         link(node('TexCoord',-1120,80).outputs['UV'],tex.inputs['Vector'])
         color=tex.outputs[0]

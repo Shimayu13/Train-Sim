@@ -4,7 +4,7 @@ import math
 import random
 import numpy as np
 
-def portal(beam,deck,height,s,roads):
+def portal(beam,deck,height,s,roads,framed=False):
     # Enclose the deck with the nearest two supports outside lower track envelopes.
     # Search over the full length of the footing, including the diverging pair.
     def seat(sign):
@@ -14,17 +14,24 @@ def portal(beam,deck,height,s,roads):
                 return x
         raise ValueError(('pier',s))
     l,r=seat(-1),seat(1)
+    if framed:
+        from m46_bridges import girder
+        return girder(beam,l,r,s,deck,height)
     for x in (l,r):
         beam(x,(height-2.1)/2,s-.6,1.04,height-.9,s+.6,0x97958e)
         beam(x,height-2.1,s-.76,1.6,.46,s+.76,0x777e7c)
     beam((l+r)/2,height-1.61,s-.72,r-l+1.65,.84,s+.72,0x447a9d)
     print('PORTAL',s,round(deck,2),round(l,2),round(r,2))
 
-def ofuna(beam,track,offsets,roads,negishi,sections,m4=False):
+def ofuna(beam,track,offsets,roads,negishi,sections,m4=False,a1=False,structure=False):
     rear=-316 if m4 else -120
     # Projected stair feet for OSM ways 153480435,433,441,440,443 and opposite flights.
     beam(24,-.6,rear,80,.56,-40,0x817766,kind=10)
     for j,section in enumerate(sections):
+        if a1:
+            from m46_ofuna import rear_island
+            rear_island(beam,section,j,rear,structure)
+            continue
         cx,w=section(-40)
         for s in range(rear,-40,4):
             beam(cx,.33,s,w,1.52,s+4,0xaca9a3,kind=11)
@@ -45,6 +52,11 @@ def ofuna(beam,track,offsets,roads,negishi,sections,m4=False):
                 for side in (-1,1):
                     beam(cx+side*1.1,h+.27,min(a,b),.087,1.34,max(a,b),0x979c9b)
         for t in (-93,-82):beam(cx,3.94,t,.8,7.1,t+.85,0x9e9d97)
+    if a1:
+        beam(24,7.28,-218,74,.44,-202,0x969899)
+        beam(24,11.2,-218,74,.24,-202,0xb5b7bb)
+        for x in (-13,60.8):
+            beam(x,9.29,-218,.2,3.58,-202,0x84979e)
     beam(24,7.28,-96,74,.44,-78,0x969899)
     beam(24,11.2,-96,74,.24,-78,0xb5b7bb)
     for r in roads+negishi:
@@ -56,7 +68,7 @@ def ofuna(beam,track,offsets,roads,negishi,sections,m4=False):
             for k in range(6):track.sleeper(path,s+k*2/3)
         beam(x,5.36,rear,.025,.025,-40,0x353433)
 
-def woods(land,point,vertex,ground,casters):
+def woods(land,point,vertex,ground,casters,ring=False):
     # GSI DEM5A right-hand slope. Leave the low-lying residential strip open.
     from types import SimpleNamespace
     from m3_grove import Grove,direction
@@ -95,8 +107,11 @@ def woods(land,point,vertex,ground,casters):
                 grove.crown(*tip,rng.uniform(2.6,3.9),h*.31,angle,0x526738)
             count+=1
     print('SLOPE',count)
+    if ring:
+        from m46_ring import understory
+        understory(land,point,grove,mask)
 
-def divergence(track,beam,lateral,negishi,branch,overhead):
+def divergence(track,beam,lateral,negishi,branch,overhead,portals=False,framed=False):
     # Continue away from the mains to the edge of the visible embankment.
     for j,r in enumerate((*negishi,None)):
         x0=branch(1320) if r is None else lateral(r,1320)
@@ -104,17 +119,21 @@ def divergence(track,beam,lateral,negishi,branch,overhead):
         def path(t):
             d=t-1320
             return (x0+slope*d+.004*d*d,10.4 if r is None else 0,0)
+        road=track
+        if framed:
+            from m46_bridges import normal_track
+            road=normal_track(track,path)
         for t in range(1320,1376,2):
             x,h,_=path(t)
             xx=path(t+2)[0]
-            track.rails(path,t,t+2)
-            track.bed(path,t,t+2)
+            road.rails(path,t,t+2)
+            road.bed(path,t,t+2)
             length=math.hypot(2,xx-x)
-            for i in range(round(length/.65)):track.sleeper(path,t+2*i/round(length/.65))
+            for i in range(round(length/.65)):road.sleeper(path,t+2*i/round(length/.65))
             beam(x,h-.78,t,4.25,1.02,t+2,0x818789,ex=xx)
             for y in (5.36,6.3):beam(x,h+y,t,.028,.025,t+2,0x454240,ex=xx)
             if t%12==0:
                 side=1 if j==1 else -1
                 overhead.mast(x+2.25*side,t,h-.4,7.12,.108)
                 beam(x+side,6.38+h,t,2.55,.12,t+.2,0x777e7d,kind=19)
-                if r is None:beam(x,4.36,t,1.34,9.62,t+1.4,0x878882,ex=path(t+1.4)[0])
+                if r is None and not portals:beam(x,4.36,t,1.34,9.62,t+1.4,0x878882,ex=path(t+1.4)[0])

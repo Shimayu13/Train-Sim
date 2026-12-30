@@ -1,5 +1,8 @@
 import MetalKit
 import Accelerate
+#if DEBUG && os(macOS)
+import CoreImage
+#endif
 import TrainSimCore
 import TrainSimViewModel3D
 
@@ -81,7 +84,13 @@ private struct RouteBlock {
 
 // East, north and unit forward vector at one-metre intervals, starting at -50 m.
 private struct OfunaPack {
+    let northMesh: MTLBuffer
+    let northBlocks: [[RouteBlock]]
+    let joMesh: MTLBuffer
+    let joBlocks: [[RouteBlock]]
+    let joReference: [Float]
     let branch: BranchPath
+    let keihin: BranchPath
     let traffic: RouteTraffic
     let points: [SIMD4<Float>]
     let profiles: [SIMD4<Float>]
@@ -89,13 +98,47 @@ private struct OfunaPack {
     let mesh: any MTLBuffer
     let count, casterCount: Int
     let blocks: [[RouteBlock]]
-    func draw(_ encoder: MTLRenderCommandEncoder, _ meters: Float, shadows: Bool, bounds: PassBounds) {
-        let i = max(0,min(57,Int(meters/100)))
-        let base = shadows ? 0 : 59
+    func draw(_ encoder: MTLRenderCommandEncoder, _ meters: Float, line: PracticeLine, shadows: Bool, bounds: PassBounds) {
+        var meters = meters
+        if line == .yokosuka && meters > 16590 {
+            let sample = max(0,min(joReference.count-1,Int(meters)-17690))
+            if shadows {
+                let block = sample/100
+                encoder.setVertexBuffer(joMesh,offset:0,index:1)
+                drawVisible(encoder,joBlocks[max(0,block-5)..<min(block+11,joBlocks.count)],bounds)
+                encoder.setVertexBuffer(mesh,offset:0,index:1)
+            }
+            if meters >= 17690 {
+                meters = joReference[sample]
+                if meters < 0 {
+                    // Keep adjacent JT scenery until the junction leaves the rear window.
+                    guard let last = joReference[max(0,sample-400)..<sample].lastIndex(where: { $0 >= 0 }),
+                          sample-last <= 400 else { return }
+                    meters = joReference[last] + Float(sample-last)
+                }
+            }
+        }
+        if shadows {
+            let block = Int(floor((meters - 17541)/100))
+            let lo = max(0, block-4), hi = min(northBlocks.count, block+11)
+            if lo < hi {
+                encoder.setVertexBuffer(northMesh,offset:0,index:1)
+                drawVisible(encoder, northBlocks[lo..<hi], bounds)
+                encoder.setVertexBuffer(mesh,offset:0,index:1)
+            }
+        }
+        if meters > 18600 { return }
+        let i = max(0,min(179,Int(meters/100)))
+        let base = shadows ? 0 : 181
         // Distant terrain lives in the non-casting stream. Keep shadow draws local.
         let ahead = shadows ? 8 : 11
+        drawVisible(encoder, blocks[(base+max(0,i-4))..<(base+min(180,i+ahead))], bounds)
+    }
+
+    private func drawVisible(_ encoder: MTLRenderCommandEncoder,
+                             _ sections: ArraySlice<[RouteBlock]>, _ bounds: PassBounds) {
         var start = 0, end = 0
-        for section in blocks[(base+max(0,i-4))..<(base+min(58,i+ahead))] {
+        for section in sections {
             for block in section where bounds.intersects(block.center,block.radius) {
                 if end != block.range.lowerBound {
                     if end > start { encoder.drawPrimitives(type:.triangle,vertexStart:start,vertexCount:end-start) }
@@ -108,10 +151,16 @@ private struct OfunaPack {
     }
 
     init(gpu: any MTLDevice) throws {
-        guard let url = Bundle.module.url(forResource:"Ofuna",withExtension:"m3pack") else {
+        guard let jk = Bundle.module.url(forResource:"KeihinUp",withExtension:"bin") else {
             throw CocoaError(.fileNoSuchFile)
         }
-        let data = try Data(contentsOf:url,options:.mappedIfSafe)
+        keihin = try BranchPath(keihin: Data(contentsOf:jk))
+        guard let url = Bundle.module.url(forResource:"Yokohama",withExtension:"m3pack") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let dataPack = try RoutePack(url, gpu: gpu, magic: "M3A4")
+        let data = dataPack.metadata
+        let buffer = dataPack.mesh
         guard data.count >= 16, data.prefix(4) == Data("M3A4".utf8) else { throw CocoaError(.fileReadCorruptFile) }
         func word(_ i:Int) -> Int {
             data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset:4*i,as:UInt32.self).littleEndian) }
@@ -120,50 +169,172 @@ private struct OfunaPack {
         casterCount = word(2)
         count = casterCount + word(3)
         let offset = 16 + 32*n
-        guard n >= 5500, data.count == offset+count*16+118*4, count%3==0, casterCount%3==0 else {
+        guard n >= 17500, data.count == offset+362*4, buffer.length == count*16, count%3==0, casterCount%3==0 else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let table = (0..<118).map { word((data.count/4)-118+$0) }
-        guard table[0]==0, table[58]==casterCount, table[59]==casterCount,
+        let table = (0..<362).map { word((data.count/4)-362+$0) }
+        guard table[0]==0, table[180]==casterCount, table[181]==casterCount,
               table.last==count, table.allSatisfy({$0%3==0}),
               zip(table,table.dropFirst()).allSatisfy({$0 <= $1}) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        blocks = data.withUnsafeBytes { raw in
-            let vertices = raw.baseAddress!.advanced(by:offset).assumingMemoryBound(to:Float.self)
+        blocks = {
+            let vertices = buffer.contents().assumingMemoryBound(to:Float.self)
             return zip(table,table.dropFirst()).map { first, last in
                 stride(from:first,to:last,by:12288).map { start in
                     RouteBlock(vertices,start..<min(start+12288,last))
                 }
             }
+        }()
+        guard let fileNorth = Bundle.module.url(forResource:"Kawasaki",withExtension:"m3pack") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let northPack = try RoutePack(fileNorth, gpu: gpu, magic: "KW01")
+        let north = northPack.metadata
+        let storage = northPack.mesh
+        guard north.count >= 16 else { throw CocoaError(.fileReadCorruptFile) }
+        let samples = field(4)
+        let sections = field(12)
+        guard samples == 28701, sections == (samples+99)/100 else { throw CocoaError(.fileReadCorruptFile) }
+        let base = 16 + samples*44
+        let start = base + (sections+1)*4
+        func field(_ i:Int) -> Int {
+            north.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset:i,as:UInt32.self)) }
+        }
+        guard n == 17592, north.count == start, north.prefix(4) == Data("KW01".utf8),
+              storage.length == 16*field(8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let offsets = (0...sections).map { field(base+4*$0) }
+        guard offsets.first == 0, offsets.last == field(8), offsets.allSatisfy({$0%3 == 0}),
+              zip(offsets,offsets.dropFirst()).allSatisfy({$0 <= $1}) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        northMesh = storage
+        northBlocks = {
+            let vertices = storage.contents().assumingMemoryBound(to:Float.self)
+            return zip(offsets,offsets.dropFirst()).map { first, last in
+                stride(from:first,to:last,by:12288).map { j in
+                    RouteBlock(vertices,j..<min(j+12288,last))
+                }
+            }
+        }()
+        func extensionSamples(_ offset:Int) -> [SIMD4<Float>] {
+            north.withUnsafeBytes { raw in
+                (1..<samples).map { raw.loadUnaligned(fromByteOffset:16+32*$0+offset,as:SIMD4<Float>.self) }
+            }
+        }
+        let down: [SIMD3<Float>] = north.withUnsafeBytes { raw in
+            (0..<samples).map { i in
+                let j = 16+32*samples+12*i
+                return SIMD3(raw.loadUnaligned(fromByteOffset:j,as:Float.self),
+                             raw.loadUnaligned(fromByteOffset:j+4,as:Float.self),
+                             raw.loadUnaligned(fromByteOffset:j+8,as:Float.self))
+            }
         }
         points = data.withUnsafeBytes { raw in
             (0..<n).map { raw.loadUnaligned(fromByteOffset:16+16*$0,as:SIMD4<Float>.self) }
-        }
+        } + extensionSamples(0)
         profiles = data.withUnsafeBytes { raw in
             (0..<n).map { raw.loadUnaligned(fromByteOffset:16+16*(n+$0),as:SIMD4<Float>.self) }
-        }
-        guard let buffer = data.withUnsafeBytes({gpu.makeBuffer(bytes:$0.baseAddress!+offset,length:data.count-offset)}) else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        guard let file = Bundle.module.url(forResource:"YokosukaUp",withExtension:"bin") else {
+        } + extensionSamples(16)
+        guard let file = Bundle.module.url(forResource:"YokohamaUp",withExtension:"bin") else {
             throw CocoaError(.fileNoSuchFile)
         }
-        branch = try BranchPath(data:Data(contentsOf:file))
-        traffic = try RouteTraffic(gpu:gpu, main:points, heights:profiles, branch:branch)
+        // The extension repeats the last original sample to anchor both meshes.
+        guard let joURL = Bundle.module.url(forResource:"YokosukaTokyo",withExtension:"m3pack")
+            else { throw CocoaError(.fileNoSuchFile) }
+        let joPack = try RoutePack(joURL, gpu: gpu, magic: "JO01")
+        let jo = joPack.metadata
+        let joStorage = joPack.mesh
+        let bad = CocoaError(.fileReadCorruptFile)
+        guard jo.count >= 16, jo.prefix(4) == Data("JO01".utf8) else { throw bad }
+        func joWord(_ i: Int) -> Int {
+            jo.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset:i,as:UInt32.self)) }
+        }
+        let length = joWord(4), total = joWord(8), bins = joWord(12)
+        let tableAt = 16 + length*36
+        let meshAt = tableAt + (bins+1)*4
+        guard (30000...34000).contains(length), bins == (length+99)/100,
+              total>0, jo.count == meshAt, joStorage.length == total*16 else { throw bad }
+        let ranges = (0...bins).map { joWord(tableAt+$0*4) }
+        guard ranges.first == 0, ranges.last == total, ranges.allSatisfy({$0%3==0}),
+              zip(ranges,ranges.dropFirst()).allSatisfy({$0 <= $1})
+            else { throw bad }
+        joMesh = joStorage
+        joBlocks = {
+            let vertices = joStorage.contents().assumingMemoryBound(to:Float.self)
+            return zip(ranges,ranges.dropFirst()).map { first,last in
+                stride(from:first,to:last,by:12288).map { j in
+                    RouteBlock(vertices,j..<min(j+12288,last))
+                }
+            }
+        }()
+        joReference = (0..<length).map { Float(bitPattern:UInt32(joWord(16+length*32+4*$0))) }
+        guard joReference.allSatisfy({ $0.isFinite && $0 >= -1 && $0 < 47000 }) else { throw bad }
+        var branchData = try Data(contentsOf:file)
+        guard branchData.count == 16+17741*32 else { throw bad }
+        branchData.append(jo[48..<(16+length*32)])
+        withUnsafeBytes(of:UInt32(17740+length).littleEndian) {
+            branchData.replaceSubrange(4..<8,with:$0)
+        }
+        branch = try BranchPath(data:branchData)
+        // The old Tsurumi embankment continues across the diverging JO tracks.
+        let terrain = storage.contents().assumingMemoryBound(to: SIMD4<Float>.self)
+        let split = branch.points[25844+50]
+        for j in stride(from: offsets[79], to: offsets[92], by: 3) {
+            let v = terrain[j]
+            guard [2,6,28].contains(Int(v.w.bitPattern >> 24)) else { continue }
+            let along = (v.x-split.x)*split.z + (v.z-split.y)*split.w
+            guard along > -90 && along < 1060 else { continue }
+            let k = 25894 + Int(along)
+            let pose = branch.points[k]
+            let across = (v.x-pose.x)*pose.w - (v.z-pose.y)*pose.z
+            guard abs(across) < 70 else { continue }
+            for index in j...j+2 { terrain[index].y = min(terrain[index].y,branch.profiles[k].x-1.1) }
+        }
+        traffic = try RouteTraffic(gpu:gpu, main:points, heights:profiles, branch:branch, down:down)
         let loader = MTKTextureLoader(device:gpu)
         photos = try ["14204-data47", "14204-data48", "OfunaBalcony", "StationConcrete",
-                      "HouseBays", "CityBays", "VergeSoil", "CrownLeaves", "LeafSpray"].map { tile in
+                      "HouseBays", "CityBays", "VergeSoil", "CrownLeaves", "LeafSpray", "Plateau"].map { tile in
             guard let file = Bundle.module.url(forResource:tile,withExtension:"png")
                 else { throw CocoaError(.fileNoSuchFile) }
             return try loader.newTexture(URL:file,options:[.SRGB:false,.generateMipmaps:true])
+        }
+        // The Yokohama backdrop extends beyond the former end of track.
+        // Lower only overlapping ground and vegetation in the shared GPU copy.
+        let vertices = buffer.contents().assumingMemoryBound(to:SIMD4<Float>.self)
+        for base in [0,181] {
+            for j in stride(from:table[base+174],to:table[base+180],by:3) {
+                let v = vertices[j]
+                let tint = v.w.bitPattern
+                let kind = tint >> 24
+                let plant = kind == 6 || kind == 25 || kind == 28 || kind == 30
+                guard kind == 2 || plant || tint == 0xb79981 else { continue }
+                let delta = SIMD2(v.x,v.z) - SIMD2(points[n-1].x,points[n-1].y)
+                let distance = simd_dot(delta,SIMD2(points[n-1].z,points[n-1].w))
+                guard distance > (plant ? -15 : 0) && distance < 1000 else { continue }
+                let k = n-1+Int(distance)
+                let pose = points[k]
+                let lateral = (v.x-pose.x)*pose.w - (v.z-pose.y)*pose.z
+                if plant && abs(lateral) < 18 {
+                    // Drop complete foliage triangles, including their shadow geometry.
+                    vertices[j+1] = v
+                    vertices[j+2] = v
+                    continue
+                }
+                guard abs(lateral) < (kind == 2 ? 40 : 13) else { continue }
+                for index in j...j+2 {
+                    vertices[index].y = min(vertices[index].y,profiles[k].x-1.5)
+                }
+            }
         }
         mesh = buffer
     }
 
     func pose(_ distance: Float, line: PracticeLine) -> (SIMD4<Float>, SIMD4<Float>) {
-        let points = line == .yokosuka ? branch.points : self.points
-        let profiles = line == .yokosuka ? branch.profiles : self.profiles
+        let points = line == .keihin ? keihin.points : line == .yokosuka ? branch.points : self.points
+        let profiles = line == .keihin ? keihin.profiles : line == .yokosuka ? branch.profiles : self.profiles
         let t = max(0,min(Float(points.count-2),distance+50))
         let i = Int(t)
         let f = t-Float(i)
@@ -187,6 +358,14 @@ public final class PracticeView: MTKView {
     // The Mac simulation uses the same immutable metre samples as the renderer.
     public private(set) static var routeProfiles: [SIMD4<Float>] = []
     public private(set) static var yokosuka: BranchPath?
+    public private(set) static var keihin: BranchPath?
+    public static func profiles(for line: PracticeLine) -> [SIMD4<Float>] {
+        switch line {
+        case .tokaido: routeProfiles
+        case .yokosuka: yokosuka?.profiles ?? []
+        case .keihin: keihin?.profiles ?? []
+        }
+    }
     public var cabSpeed:Float = 0
     public private(set) var passingLevels = SIMD2<Float>.zero
     public var occupied: UInt32 = 0
@@ -259,6 +438,10 @@ public final class PracticeView: MTKView {
     public var eye = CabEye() {
         didSet { invalidateFrame() }
     }
+    #if DEBUG && os(macOS)
+    public var checkpoint: Int?
+    private lazy var snapshotContext = CIContext(mtlDevice:device!)
+    #endif
     public var meters: Double = 0 {
         didSet {
             if meters != oldValue { invalidateFrame() }
@@ -279,7 +462,6 @@ public final class PracticeView: MTKView {
             return try gpu.makeRenderPipelineState(descriptor: descriptor)
         }
         sky = try pipeline("sky")
-        track = try pipeline("track")
         cab = try pipeline("cab")
         glass = try pipeline("glass")
         descriptor.colorAttachments[0].isBlendingEnabled = true
@@ -287,6 +469,7 @@ public final class PracticeView: MTKView {
         descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
         descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         glazing = try pipeline("track")
+        track = glazing // The wayside lens halos use source alpha too.
         let shadow = MTLRenderPipelineDescriptor()
         shadow.depthAttachmentPixelFormat = .depth32Float
         shadow.vertexFunction = library.makeFunction(name:"sunVertex")
@@ -323,9 +506,13 @@ public final class PracticeView: MTKView {
         viewDepth = gpu.makeDepthStencilState(descriptor: test)
         queue = gpu.makeCommandQueue()
         let pack = try OfunaPack(gpu:gpu)
+        #if DEBUG && os(macOS)
+        if ProcessInfo.processInfo.environment["M458_CHECK"] == "1" { framebufferOnly = false }
+        #endif
         route = pack
         Self.routeProfiles = pack.profiles
         Self.yokosuka = pack.branch
+        Self.keihin = pack.keihin
         guard viewDepth != nil, depth != nil, queue != nil else { throw CalibrationView.Failure.missingDeviceOrShader }
         isPaused = true
         #if os(macOS)
@@ -339,6 +526,13 @@ public final class PracticeView: MTKView {
     }
 
     // Optional CPU draw cadence probe. Exclude stationary demand-driven frames.
+    private static let timingOutput: FileHandle = {
+        #if DEBUG && os(macOS)
+        if ProcessInfo.processInfo.environment["M454_SURVEY"] == "1",
+           let file = FileHandle(forWritingAtPath:"Local/M453/survey.log") { return file }
+        #endif
+        return .standardError
+    }()
     private let measureFrames = ProcessInfo.processInfo.environment["M3_TIMING"] == "1"
     private var lastDraw: (time: Double, meters: Double, sun: SIMD4<Float>)?
     private var intervals = [Double]()
@@ -380,7 +574,7 @@ public final class PracticeView: MTKView {
         if shadowDirty { shadowSun = skyLight }
         skyLight = shadowSun
         var crowd = SIMD2<Float>(Float(glassClock?(now) ?? now), crowdLimit)
-        let vehicles = route.traffic.visible(at:glassClock?(now) ?? now, eye:SIMD2(pose.x,pose.y), line:line)
+        let vehicles = route.traffic.visible(at:glassClock?(now) ?? now, eye:SIMD2(pose.x,pose.y), line:line, meters:meters)
         // Pan in the driver's frame, independent of the other car's orientation.
         var levels = SIMD2<Float>.zero
         for car in vehicles where car.isTrain && car.distance < 75 {
@@ -412,7 +606,7 @@ public final class PracticeView: MTKView {
                 light.setVertexBytes(&profile,length:16,index:5)
                 light.setVertexBytes(&identity,length:64,index:7)
                 let bounds = PassBounds.cab(pose,profile,sun:skyLight)
-                route.draw(light,z,shadows:true,bounds:bounds)
+                route.draw(light,z,line:line,shadows:true,bounds:bounds)
                 RouteTraffic.draw(vehicles.filter(bounds.includes),light)
             }
             light.endEncoding()
@@ -431,7 +625,7 @@ public final class PracticeView: MTKView {
                 caster.setVertexBytes(&crowd,length:8,index:6)
                 caster.setVertexBytes(&identity,length:64,index:7)
                 let bounds = PassBounds.corridor(center,worldSun)
-                route.draw(caster,z,shadows:true,bounds:bounds)
+                route.draw(caster,z,line:line,shadows:true,bounds:bounds)
                 RouteTraffic.draw(vehicles.filter(bounds.includes),caster)
             }
             caster.endEncoding()
@@ -507,12 +701,12 @@ public final class PracticeView: MTKView {
         encoder.setVertexBytes(&crowd,length:8,index:6)
         encoder.setVertexBytes(&pose,length:16,index:4)
         encoder.setVertexBytes(&profile,length:16,index:5)
-        var blocks = SignalAspect.lights(occupied)
-        encoder.setVertexBytes(&blocks,length:32,index:8)
+        let blocks = SignalAspect.corridorLights(occupied, line: line)
+        blocks.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!,length:$0.count,index:8) }
         encoder.setVertexBytes(&identity,length:64,index:7)
         let cameraBounds = PassBounds.cab(pose,profile)
         for shadows in [true,false] {
-            route.draw(encoder,z,shadows:shadows,bounds:cameraBounds)
+            route.draw(encoder,z,line:line,shadows:shadows,bounds:cameraBounds)
         }
         RouteTraffic.drawVisible(vehicles.filter(cameraBounds.includes),encoder,glazing:glazing)
         if let glass, let wetScene {
@@ -543,18 +737,43 @@ public final class PracticeView: MTKView {
         }
         encoder.endEncoding()
         if measureFrames {
-            let distance = meters, cars = vehicles.count, size = drawableSize
+            let distance = meters, cars = vehicles.count, size = drawableSize, output = Self.timingOutput
             #if os(macOS)
             drawable.addPresentedHandler { frame in
                 let row = "present \(frame.presentedTime) \(distance) \(cars) \(size.width) \(size.height)\n"
-                FileHandle.standardError.write(Data(row.utf8))
+                output.write(Data(row.utf8))
             }
             #endif
             command.addCompletedHandler { cmd in
                 let row = "gpu \(distance) \((cmd.gpuEndTime-cmd.gpuStartTime)*1000) \(cmd.gpuEndTime)\n"
-                FileHandle.standardError.write(Data(row.utf8))
+                output.write(Data(row.utf8))
             }
         }
+        #if DEBUG && os(macOS)
+        if let checkpoint {
+            self.checkpoint = nil
+            command.commit()
+            command.waitUntilCompleted()
+            let space = CGColorSpaceCreateDeviceRGB()
+            if let image = CIImage(mtlTexture:drawable.texture,options:[.colorSpace:space]) {
+                let url = URL(fileURLWithPath:"Local/M458/\(checkpoint).png")
+                do {
+                    let oriented = image.oriented(.downMirrored)
+                    if ProcessInfo.processInfo.environment["M4513_LINE"]?.hasSuffix("_FULL") == true {
+                        let scale = min(1, 1600 / oriented.extent.width)
+                        let preview = oriented.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                        try snapshotContext.writeJPEGRepresentation(of: preview,
+                            to: url.deletingPathExtension().appendingPathExtension("jpg"), colorSpace: space)
+                    } else {
+                        try snapshotContext.writePNGRepresentation(of: oriented,
+                            to:url,format:.RGBA8,colorSpace:space)
+                    }
+                } catch { print(error) }
+            }
+            drawable.present()
+            return
+        }
+        #endif
         command.present(drawable)
         command.commit()
     }

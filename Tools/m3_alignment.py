@@ -19,7 +19,9 @@ def sample(a,s):
     i=int(u)
     return a[i]+(u-i)*(a[i+1]-a[i])
 
-def alignment(line,stations=True):
+JO_HEIGHT=9.15
+
+def alignment(line,stations=True,refine_approach=True,compact=True):
     d=np.arange(len(line))-50
     def ramp(a,b):
         t=np.clip((d-a)/(b-a),0,1)
@@ -47,6 +49,13 @@ def alignment(line,stations=True):
     yu=blend(np.maximum(yu,down+4),yu,ramp(1860,1910))
     yu=blend(yu,np.minimum(yu,-4.05),ramp(1990,2040))
     yu=blend(yu,-t_up,ramp(4904,5048))
+    if stations and refine_approach:
+        # Ease the reverse bend between the crossover and the Kashio bridge.
+        # Keep the adjacent freight pair, turnout toe and bridge staircase fixed.
+        k=np.exp(-.5*(np.arange(-135,136)/45)**2)
+        eased=np.convolve(yu,k/k.sum(),mode='same')
+        f=np.clip(np.minimum(d-4902,5172-d)/75,0,1)
+        approach=(eased-yu)*f*f*(3-2*f)
     yd=np.maximum(measured('yd'),down+4)
     yd=blend(np.maximum(yd,yu+4),yd,ramp(1860,1910))
     yd=blend(yd,down+t_down,ramp(4960,5039))
@@ -59,6 +68,7 @@ def alignment(line,stations=True):
     west=blend(east-4.4,measured('west'),ramp(12,150))
     west=np.minimum(west,east-4.05)
     west=blend(west,east-4.5,ramp(4860,5020))
+    if stations and refine_approach: yu=yu+approach
     sixth=blend(yu+fifth,spline((80,28),(144,21.4),(182,18.7)),ramp(80,144))
     sixth=blend(sixth,yu,ramp(182,284))
     sixth=np.maximum(sixth,yu+4*(1-ramp(182,284)))
@@ -90,7 +100,8 @@ def alignment(line,stations=True):
         slope=(gap[i+1]-gap[i-1])*.5
         closing=(1-t)**2*((1+2*t)*gap[i]+t*length*slope)
         lateral[r][i:]=(lateral[parent]+closing)[i:]
-    lift=spline((1410,0),(1860,10),(2070,10),(2480,0))
+    peak=JO_HEIGHT if compact else 10.0
+    lift=spline((1410,0),(1860,peak),(2070,peak),(2480,0))
     # GSI DEM5A ground medians (Tools/m3_survey.py), not railhead surveys.
     # Bridge voids and isolated peaks omitted. Round the vertical transitions.
     terrain=np.interp(d,[0,300,800,1200,1600,2400,3400,4400,4750,5030,5350],
@@ -116,6 +127,6 @@ def alignment(line,stations=True):
                 if x in ends or y in ends:
                     if (x,y) in [(roads[0],0),(4.4,roads[3]),(roads[4],roads[5]),(roads[6],roads[7])]: continue
                 if abs(lateral[x][i]-lateral[y][i])<3.9:
-                    assert up in (x,y) and lift[i]>=9.5,(i-50,x,y,lateral[x][i],lateral[y][i])
+                    assert up in (x,y) and lift[i]>=peak-.05,(i-50,x,y,lateral[x][i],lateral[y][i])
     print('ALIGNMENT peak grade/cant',abs(profile[:,1]).max(),abs(bank).max())
     return lateral,lift,profile

@@ -7,9 +7,14 @@ public enum Formation: CaseIterable, Sendable {
         public let doubleDeck: Bool
     }
 
+    public static var commuterCars: [Car] {
+        (1...10).map { Car(number: String($0), motor: [2,3,5,6,8,9].contains($0), doubleDeck: false) }
+    }
+
     public func cars(_ profile: TrainProfile) -> [Car] {
         let motors: Set<Int>
         switch profile {
+        case .e2331000: return Self.commuterCars
         case .e233: motors = [2,3,6,7,8,9]
         case .e231: motors = [2,3,8,9] // 国府津タイプ
         case .e235: motors = [2,3,6,7,9,10]

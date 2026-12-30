@@ -1,5 +1,7 @@
 """Refresh only rolling stock, retaining existing paths, traffic and timing."""
 from pathlib import Path
+import sys
+import m3_saphir
 import struct
 import numpy as np
 from m3_stock import consist,spacing
@@ -22,10 +24,19 @@ with file.open('rb') as f:
 groups={}
 for run in runs:
     groups.setdefault((run[0],run[2]),[]).append(run)
+only_e261 = '--e261-only' in sys.argv[1:]
+e261_available = m3_saphir.available()
+if only_e261 and not e261_available:
+    raise SystemExit('Missing local E261 exterior.npz')
 models={}
 for (track,start),cars in groups.items():
     series={(0,5600):'233-3000',(0,12000):'231',(0,31200):'233-3000',
             (0,37600):'231',(2,3220):'235-1000',(2,16020):'235-1000',(3,1220):'233-1000',(3,3120):'233-6000'}.get((track,start))
+    if (track, start) == (0, 24800) and e261_available:
+        assert len(cars) == 8 and all(r[3] < 0 for r in cars)
+        series = '261'
+    elif only_e261:
+        series = None
     if series:
         names=list(consist(series,len(cars)))
     for i,r in enumerate(cars):

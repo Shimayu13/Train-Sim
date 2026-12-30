@@ -1,0 +1,2 @@
+"""MLIT PLATEAU Tokyo 2025 CityGML v4 archives."""
+URLS = {'chiyoda':'https://assets.cms.plateau.reearth.io/assets/d1/e11ec4-3ad6-4923-a441-32cbd7455dee/13101_chiyoda-ku_pref_2025_citygml_1_op.zip','minato':'https://assets.cms.plateau.reearth.io/assets/ea/d75459-6d62-4a1f-8081-317603bd5f8d/13103_minato-ku_pref_2025_citygml_1_op.zip','shinagawa':'https://assets.cms.plateau.reearth.io/assets/82/06d786-5090-42cd-96e4-f3c7122192fc/13109_shinagawa-ku_pref_2025_citygml_1_op.zip'}

@@ -1,5 +1,5 @@
 """Video 0WU0jGJ3AAw, user annotations. Metres and post sides are estimates."""
-from m3_alignment import active, roads, freight, negishi
+from m3_alignment import active, roads, freight, negishi, yard
 from rail_equipment import Signal, build as equipment
 
 T,Y,F,N='tokaido','yokosuka','freight','negishi'
@@ -51,7 +51,7 @@ signals=(
 )
 
 
-def build(beam,point,emit,casters,lateral,elevation,poles,corrected=True,m4=False,m45=False):
+def build(beam,point,emit,casters,lateral,elevation,poles,corrected=True,m4=False,m45=False,a2=False,ring=False,entry=False):
     from dataclasses import replace
     layout=signals
     if corrected:
@@ -61,15 +61,15 @@ def build(beam,point,emit,casters,lateral,elevation,poles,corrected=True,m4=Fals
     if m45:
         # Site anchor and owner are independent. Positive side faces right from Ofuna.
         changes={
-            (F,'中継'):(232,roads[1],1),
+            (F,'中継'):(232,roads[1],-1),
             (T,'5閉'):(340,roads[1],-1), (Y,'5閉'):(610,roads[2],1),
             (T,'4閉中継'):(760,freight[1],-1), (T,'4閉'):(1030,freight[1],-1),
             (Y,'4閉'):(1030,roads[7],1), (N,'番号未確認'):(1140,negishi[1],1),
-            (F,'14閉'):(2490,freight[0],-1), (T,'3閉'):(2490,roads[1],-1),
-            (Y,'3閉'):(2490,roads[4],1), (Y,'2閉中継'):(2540,roads[4],-1),
+            (F,'14閉'):(1575,freight[0],-1), (T,'3閉'):(1575,roads[1],-1),
+            (Y,'3閉'):(1575,roads[4],1), (Y,'2閉中継'):(2540,roads[4],-1),
             (F,'13閉'):(2700,freight[0],-1), (Y,'2閉'):(2760,roads[4],-1),
             (T,'2閉'):(2760,roads[1],1),
-            (Y,'戸塚2場内中継'):(4620,roads[7],-1), (T,'戸塚2場内中継'):(4660,roads[7],-1),
+            (Y,'戸塚2場内中継'):(4640,yard,1), (T,'戸塚2場内中継'):(4640,yard,1),
             (T,'戸塚2出'):(5375,roads[1],-1),
         }
         def revise(h):
@@ -86,7 +86,7 @@ def build(beam,point,emit,casters,lateral,elevation,poles,corrected=True,m4=Fals
     stops=[(5350,-2.12,1.1)]
     if m4: stops.append((5350,lateral(roads[4],5350)+2.12,1.1))
     equipment(beam,point,emit,casters,lateral,elevation,poles,active,tracks,
-              layout,range(1,6),stops)
+              layout,range(1,6),stops,ofuna_exit=a2,ring=ring,entry=entry)
 
 # Visual placeholders only, independent of signal logic.
 ats_sites=(12,306,988,1358,2870,3880,4470,4750,5130,5330)

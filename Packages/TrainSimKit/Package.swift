@@ -20,7 +20,7 @@ let package = Package(
         .target(name: "TrainSimScenery", dependencies: ["TrainSimCore"]),
         .target(name: "TrainSimViewModel3D", dependencies: ["TrainSimCore"]),
         .target(name: "TrainSimGraphics", dependencies: ["TrainSimCore", "TrainSimScenery", "TrainSimViewModel3D"],
-                resources: [.process("Resources")]),
+                exclude: ["Resources/Ofuna.m3pack"], resources: [.process("Resources")]),
         .target(name: "TrainSimSound", dependencies: ["TrainSimCore"]),
         .testTarget(name: "TrainSimCoreTests", dependencies: ["TrainSimCore", "TrainSimDrive", "TrainSimLink", "TrainSimViewModel3D", "TrainSimSound"]),
     ]

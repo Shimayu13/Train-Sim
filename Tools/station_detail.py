@@ -125,7 +125,7 @@ def decorate(beam,point,quad,casters,section,station,roman,signs,board,amenities
     beam(x+.31,1.84,t-.045,.21,.26,t,0x424a4b)
 
 
-def access(beam,section,corrected=True,m4=False):
+def access(beam,section,corrected=True,m4=False,lift=5206):
     # Both flights terminate at the underside of the bridge concourse.
     flights=((5174,1,False),(5264,-1,True))
     if corrected:
@@ -148,12 +148,12 @@ def access(beam,section,corrected=True,m4=False):
                 edge=x+side*width*.5
                 beam(edge,y+.32,t,.09,1.26,t+run,0x77929a if escalator else 0x8e9597)
                 beam(edge,y+.96,t,.11,.09,t+run,0x282d30,ey=y+.96+.16*direction)
-    x=section(5206)[0]
-    beam(x,4.28,5206,2.28,6.4,5208.4,0x75848a)
+    x=section(lift)[0]
+    beam(x,4.28,lift,2.28,6.4,lift+2.4,0x75848a)
     for dx in (-.39,.39):
-        beam(x+dx,2.21,5205.95,.765,2.21,5206,0xbac1bf)
-    beam(x,3.52,5205.92,.69,.23,5206,0x232831)
-    beam(x,3.52,5205.9,.19,.085,5205.92,0x79daae,kind=9)
+        beam(x+dx,2.21,lift-.05,.765,2.21,lift,0xbac1bf)
+    beam(x,3.52,lift-.08,.69,.23,lift,0x232831)
+    beam(x,3.52,lift-.10,.19,.085,lift-.08,0x79daae,kind=9)
 
 
 def canopy(beam,point,quad,casters,section,s,end,opening):

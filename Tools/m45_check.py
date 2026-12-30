@@ -14,8 +14,8 @@ vertices = np.memmap(pack,'<u4','r',offset=16+32*n,shape=(c+g,4))
 lenses = vertices[vertices[:,3]>>16 == 0x16fa]
 slots = (lenses[:,3]>>8)&255
 assert set(slots) == set(range(10)) | set(range(16,25))
-for offset,path,sites in [(0,main,[39,340,1030,2490,2760,3790,4510,4975,5157,5375]),
-                          (16,branch,[96.31,616.37,1033.95,2491.98,2761.83,3790.71,4510.54,4974.37,5375.32])]:
+for offset,path,sites in [(0,main,[39,340,1030,1575,2760,3790,4510,4975,5157,5375]),
+                          (16,branch,[96.31,616.37,1033.95,1583.09,2761.83,3790.71,4510.54,4974.37,5375.32])]:
     for index,site in enumerate(sites):
         rows = lenses[slots == offset+index]
         flags = rows[:,3]&255
@@ -30,7 +30,7 @@ for offset,path,sites in [(0,main,[39,340,1030,2490,2760,3790,4510,4975,5157,537
             return np.linalg.norm(path[:,:2]-centre,axis=1).argmin()-50
         s = station(mainMask)
         assert abs(s-site)<1.5,(offset,index,s,site)
-        relay = {(0,2):755,(16,4):2540,(16,7):4621,(0,7):4663}.get((offset,index))
+        relay = {(0,2):755,(16,4):2540,(16,7):4640,(0,7):4640}.get((offset,index))
         if relay:
             assert set(flags[~mainMask]) == {33,36,58,63}
             t = station(~mainMask)

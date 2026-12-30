@@ -3,9 +3,10 @@ import Synchronization
 
 // One coherent host snapshot per render buffer. No UI calls on the audio thread.
 final class RunningMix: Sendable {
+    let doorEvent = Atomic<UInt64>(0)
     private let state = Atomic<UInt64>(8 << 41)
     func set(meters:Double,speed:Double,step:Int,series:Int,rain:Bool, effort:Double? = nil, branch:Bool = false, enabled:Bool = true, passing:SIMD2<Float> = .zero, curvature:Float = 0) {
-        let s = UInt64(max(0,min(6000,meters))*1000)
+        let s = UInt64(max(0,min(60000,meters))*128)
         let v = UInt64(max(0,min(150,speed)) * 100)
         // 14 bits for cm/s and four for signed curvature in 0.0005/m steps.
         let bend = UInt64(8 + min(7,max(-7,(curvature*2000).rounded())))
@@ -25,7 +26,7 @@ final class RunningMix: Sendable {
     func read() -> RunningFrame {
         let x = state.load(ordering:.relaxed)
         let speed = Float((x>>23)&0x3fff)/100
-        return RunningFrame(position:Double(x & 0x7fffff)/1000, speed:speed,
+        return RunningFrame(position:Double(x & 0x7fffff)/128, speed:speed,
                             step:Int((x>>41)&15)-8, series:Int((x>>45)&3),rain:(x>>47)&1 != 0,
                             effort:(Float((x>>48)&255)-128)/96, branch:(x>>62)&1 != 0,
                             enabled:x>>63 != 0, curvature:(Float((x>>37)&15)-8)/2000, passing:SIMD2(Float((x>>56)&7),Float((x>>59)&7))/7)

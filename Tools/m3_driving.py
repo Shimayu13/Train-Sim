@@ -28,5 +28,23 @@ assert np.isfinite(rows).all() and max(abs(rows[:,5]))<.06
 assert max(abs(np.linalg.norm(np.diff(p,axis=0),axis=1)-1))<.003
 assert np.linalg.norm(np.array([np.interp(stop,grid,c) for c in p.T])-raw[5400])<.02
 out=Path('Packages/TrainSimKit/Sources/TrainSimGraphics/Resources/YokosukaUp.bin')
+import sys
+if '--approach' in sys.argv:
+    # Preserve the metre axis past the station, including all extension stops.
+    stage=Path('Local/M46/Approach')
+    for filename in ('YokohamaUp.bin','YokosukaUp.bin'):
+        src=out.with_name(filename).read_bytes()
+        old=np.frombuffer(src,'<f4',offset=16).reshape(-1,8).copy()
+        a,b=4880,5300
+        t=np.arange(b-a)
+        f=np.clip(np.minimum(t,b-a-1-t)/55,0,1)
+        old[a:b,:2]+=(rows[a:b,:2]-old[a:b,:2])*(f*f*(3-2*f))[:,None]
+        delta=np.gradient(old[a:b,:2].astype(float),axis=0)
+        speed=np.linalg.norm(delta,axis=1)
+        assert np.max(abs(speed-1))<.003
+        old[a+1:b-1,2:4]=(delta/speed[:,None])[1:-1]
+        old[a+2:b-2,7]=np.gradient(np.unwrap(np.arctan2(delta[:,0],delta[:,1])))[2:-2]
+        (stage/filename).write_bytes(src[:16]+old.tobytes())
+    sys.exit()
 out.write_bytes(struct.pack('<4sId',b'YU01',len(rows),stop)+rows.astype('<f4').tobytes())
 print(stop,len(rows),delta[:,2].min(),delta[:,2].max(),abs(curve).max())

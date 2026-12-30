@@ -97,3 +97,15 @@ class Grove:
                 self.tri(d,c,(tip,y+h),color,25,0)
                 if fallow and j==0:
                     self.tri((tip-.032j*axis,y+h),(tip+.032j*axis,y+h),(tip+.08*axis,y+h+.16),0xd9c18c,25,0)
+
+def tree_mesh(base,height,angle):
+    """Use the Ofuna crown generator in east/north/elevation pack builders."""
+    import struct
+    class Site:
+        streams=[bytearray(),bytearray()]
+        pack=staticmethod(struct.Struct('<fffI').pack)
+    grove=Grove(Site)
+    grove.r.seed(round(angle*100000))
+    grove.plant(complex(*base[:2]),base[2],height,height*.36,
+                'upright' if angle<2 else 'broad',angle)
+    return tuple(np.frombuffer(b,'<u4').reshape(-1,3,4) for b in Site.streams)

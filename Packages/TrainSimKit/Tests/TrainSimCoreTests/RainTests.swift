@@ -274,3 +274,105 @@ import Testing
     #expect(power.y > power.x*2)
     #expect(voice.stereo.x == voice.stereo.y)
 }
+
+@Test func slidingDoorsAndLongRouteAudio() {
+    let mix = RunningMix()
+    mix.set(meters:46145,speed:0,step:0,series:0,rain:false)
+    #expect(mix.read().position == 46145)
+    for opening in [true,false] {
+        var voice = DoorVoice()
+        voice.start(open: opening)
+        var peak: Float = 0
+        for _ in 0..<DoorVoice.sampleCount { peak = max(peak,abs(voice.sample())) }
+        #expect(peak > 0.04 && peak < 0.5)
+        #expect(voice.sample() == 0)
+    }
+}
+
+@Test func scheduledTrafficDwellsBothWays() {
+    let schedule = TrafficSchedule(stops:[1000])
+    for v in [20.0,-20.0] {
+        let a = schedule.motion(time:70,start:0,period:2000,speed:v)
+        let b = schedule.motion(time:80,start:0,period:2000,speed:v)
+        #expect(a.velocity == 0 && b.velocity == 0)
+        #expect(a.position == 1000 && b.position == 1000)
+        #expect(schedule.motion(time:90,start:0,period:2000,speed:v).velocity * v > 0)
+    }
+}
+
+@Test func doorModelsAndChime() {
+    for opening in [true, false] {
+        var traces = Set<[Float]>()
+        for model in DoorModel.allCases {
+            var voice = DoorVoice()
+            voice.start(open: opening, model: model)
+            let samples = (0..<DoorVoice.sampleCount).map { _ in voice.sample() }
+            traces.insert(Array(samples[57600..<58080]))
+            #expect(samples.allSatisfy { abs($0) < 0.5 })
+            #expect(samples.suffix(240).allSatisfy { $0 == 0 })
+        }
+        #expect(traces.count == 4)
+    }
+    // Count rising zero crossings after each attack, allowing for the first tone's tail.
+    for cycle in 0...3 {
+        for offset: Float in [0, 0.25] {
+            let start = Float(cycle) + offset
+            var previous: Float = 0
+            var crossings = 0
+            for i in 960..<5760 {
+                let value = DoorVoice.chime(at: start + Float(i)/48000)
+                if previous <= 0 && value > 0 { crossings += 1 }
+                previous = value
+            }
+            let expected = cycle == 3 ? 0 : (offset == 0 ? 81 : 61)
+            #expect(abs(crossings - expected) <= 1)
+        }
+    }
+}
+
+@Test func keihinDoorStops() {
+    for opening in [true, false] {
+        var voice = DoorVoice()
+        voice.start(open: opening, model: .e2331000)
+        let mechanical = (0..<DoorVoice.sampleCount).map { i in
+            voice.sample() - DoorVoice.chime(at: Float(i) / 48000 - 0.22)
+        }
+        func energy(_ start: Int) -> Float {
+            mechanical[start..<(start + 4800)].reduce(Float.zero) { $0 + $1 * $1 }
+        }
+        let stop = opening ? 125760 : 141120
+        #expect(energy(48000) > 0.01)
+        #expect(energy(stop) > 4 * energy(stop - 22080))
+        #expect(energy(stop) > 4 * energy(stop + 9600))
+        #expect(mechanical.suffix(4800).allSatisfy { $0 == 0 })
+    }
+}
+
+@Test func suburbanDoorContactSequence() {
+    for model in [DoorModel.e2333000, .e2311000, .e2351000] {
+        var voice = DoorVoice()
+        voice.start(open: false, model: model)
+        let sound = (0..<DoorVoice.sampleCount).map { i in
+            voice.sample() - DoorVoice.chime(at: Float(i) / 48000 - 0.22)
+        }
+        func energy(_ milliseconds: Int) -> Float {
+            let start = milliseconds * 48
+            return sound[start..<(start + 2880)].reduce(Float.zero) { $0 + $1 * $1 }
+        }
+        #expect(energy(900) > 0.005)
+        switch model {
+        case .e2333000:
+            #expect(energy(2500) > energy(2350))
+            #expect(energy(2640) > energy(2500))
+        case .e2311000:
+            #expect(energy(3000) > energy(3180))
+            #expect(energy(3265) > energy(3000))
+        case .e2351000:
+            #expect(energy(2550) > energy(2705))
+            #expect(energy(2705) > energy(3410))
+            #expect(energy(3410) > 0.01)
+        case .e2331000: break
+        }
+        #expect(sound.suffix(480).allSatisfy { $0 == 0 })
+    }
+}

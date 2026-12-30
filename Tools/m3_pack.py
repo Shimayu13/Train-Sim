@@ -2,6 +2,23 @@
 import sys,json,struct,ctypes as ct, math
 from pathlib import Path
 m45="--m45" in sys.argv
+wire=m45 and "--wire" in sys.argv
+if wire: import m46_wire
+flyover=wire or m45 and "--flyover" in sys.argv
+if flyover: import m46_flyover as jo_bridge
+kasama=flyover or m45 and "--kasama" in sys.argv
+if kasama: import m46_kasama as field
+branch_detail=kasama or m45 and "--branch-detail" in sys.argv
+structure=branch_detail or m45 and "--structure" in sys.argv
+if structure: import m46_structure as framing
+a3=structure or (m45 and "--a3" in sys.argv)
+if a3: import m46_totsuka as totsuka
+entry_a2=a3 or (m45 and "--a2-entry" in sys.argv)
+if entry_a2: import m46_entry
+ring_a2=entry_a2 or (m45 and "--a2-ring" in sys.argv)
+bridges_a2=ring_a2 or (m45 and "--a2-bridges" in sys.argv)
+a2=bridges_a2 or (m45 and "--a2" in sys.argv)
+if bridges_a2: import m46_bridges
 m4=m45 or "--m4" in sys.argv
 compare=m4 or any(x in sys.argv for x in ("--o-base","--o-update"))
 corrected=m4 or "--o-update" in sys.argv
@@ -24,6 +41,23 @@ if compare:
     out.parent.mkdir(exist_ok=True)
     if m4:
         out=(Path('Local/M45') if m45 else folder/'M4')/'stations.m3pack'
+        if m45 and ('--a1-base' in sys.argv or '--a1' in sys.argv):
+            out=Path('Local/M46/A1')/('before.m3pack' if '--a1-base' in sys.argv else 'after.m3pack')
+        if a2:
+            out=Path("Local/M46/A2/after.m3pack")
+        if bridges_a2:
+            out=Path("Local/M46/A2Bridges/after.m3pack")
+        if ring_a2:
+            out=Path("Local/M46/A2Ring/after.m3pack")
+        if entry_a2:
+            out=Path("Local/M46/A2Entry/after.m3pack")
+        if a3:
+            out=Path("Local/M46/A3/after.m3pack")
+        if structure: out=Path("Local/M46/Approach/after.m3pack")
+        if branch_detail: out=Path("Local/M46/Branch/after.m3pack")
+        if kasama: out=Path("Local/M46/Kasama/after.m3pack")
+        if flyover: out=Path("Local/M46/Flyover/after.m3pack")
+        if wire: out=Path("Local/M46/Wire/after.m3pack")
         out.parent.mkdir(exist_ok=True)
 else:
     dll=ct.CDLL(str(next(Path(bpy.utils.resource_path("LOCAL")).rglob('libextern_draco.dylib'))))
@@ -132,7 +166,7 @@ corridor=np.column_stack([np.interp(stations,length,a) for a in path.T])
 corridor+=np.maximum(stations-length[-1],0)[:,None]*direction[-1]
 assert np.allclose(np.linalg.norm(np.diff(corridor[250:5801],axis=0),axis=1),1,atol=.002)
 
-from m3_alignment import alignment, active, ends, freight, negishi, roads, sample, up, yard, totsuka_crossings, platform_gap
+from m3_alignment import JO_HEIGHT, alignment, active, ends, freight, negishi, roads, sample, up, yard, totsuka_crossings, platform_gap
 from m3_osm import correct,smooth
 osm=correct(corridor)
 if m4:
@@ -140,7 +174,7 @@ if m4:
     station.straighten(corridor[250:])
     osm=station.taper(survey(corridor[250:]))
     print("Platforms",[(a,b,w[a+50]) for a,b,w in osm['islands']])
-offsets,lift,profile=alignment(corridor[250:],stations=m4)
+offsets,lift,profile=alignment(corridor[250:],stations=m4,refine_approach=structure,compact=wire)
 def lateral(x,s):
     return sample(offsets[x],s)
 def elevation(x,s):
@@ -282,7 +316,11 @@ def beam(x,y,s,w,h,end,col,ex=None,ey=None,kind=0,ew=None):
 # Oblique Kashio crossing beneath the south end of the two islands (photo 10).
 def bank(x,d,h):
     return point(x,h-3.68,5064+.39*x+d)
-land.draw(lambda *args:quad(ground,*args))
+if ring_a2:
+    import m46_ring
+    m46_ring.terrain(land,quad,emit,ground)
+else:
+    land.draw(lambda *args:quad(ground,*args))
 for z in range(5400,6100,100):
     quad(ground,(-900,-.45,z),(1200,-.45,z),(1200,-.45,z+100),(-900,-.45,z+100),0x797f60,2)
 for x in range(-120,120,4):
@@ -303,6 +341,7 @@ for x,border in [(-120,-900),(120,1200)]:
 # Separate bridge decks follow the station fan rather than fixed offsets.
 for road in (*freight,up,0,roads[2],roads[7]):
     z=5064+.39*lateral(road,5064)
+    if entry_a2: m46_entry.river(beam,lateral,road,z)
     for a in np.arange(z-24,z+24,4):
         x,x2=lateral(road,a),lateral(road,a+4)
         beam(x,-.88,a,4,1.14,a+4,0x77828b,ex=x2)
@@ -352,16 +391,44 @@ import m3_comparison as correction
 def support(deck,height,s):
     below=[lateral(r,t) for t in (s-1,s,s+1) for r in active(t)
            if not (s>1400 and r==up)]
-    correction.portal(beam,deck,height,s,below)
+    if flyover and s>1400:
+        return jo_bridge.frame(beam,point,quad,emit,casters,deck,height,s,below)
+    correction.portal(beam,deck,height,s,below,kasama)
 
+if a3:
+    seam=bytearray()
 for s in range(-40,5680,4):
     # Continuous weathered ballast across the formation below individual beds.
     def shoulder(t):
         return boundary(t)-2.5,lateral(active(s)[-1],t)+2.5
     l,r=shoulder(s)
     l2,r2=shoulder(s+4)
-    quad(ground,point(l,-.32,s),point(r,-.32,s),point(r2,-.32,s+4),
-         point(l2,-.32,s+4),0x796958 if s<680 else 0x817766,10)
+    if branch_detail and 1160<=s<1320:
+        # Keep a separate ballast shoulder on each formation as they fan out.
+        def fork(t):
+            a=lateral(roads[7],t)+2.5
+            b=max(a,lateral(negishi[0],t)-2.5)
+            return a,a+(b-a)*ease(t,1160,1188)
+        a,b=fork(s)
+        c,d=fork(s+4)
+        for u,v,U,V in ((l,a,l2,c),(b,r,d,r2)):
+            quad(ground,point(u,-.32,s),point(v,-.32,s),point(V,-.32,s+4),
+                 point(U,-.32,s+4),0x817766,10)
+        if d>c:
+            for u,v,sign in ((a,c,1),(b,d,-1)):
+                quad(ground,point(u,-.32,s),point(v,-.32,s+4),
+                     point(v+sign*min(1.6,(d-c)/2),-.72,s+4),
+                     point(u+sign*min(1.6,(b-a)/2),-.72,s),0x706e55,2)
+            quad(ground,point(a,-.73,s),point(b,-.73,s),point(d,-.73,s+4),
+                 point(c,-.73,s+4),0x777a50,2)
+        if s>=1188:
+            for u,v in ((a,c),(b,d)):
+                beam(u,.12,s,.1,.91,s+.12,0x646f72)
+                for y in (.22,.54):
+                    beam(u,y,s,.046,.05,s+4,0x8f9896,ex=v)
+    else:
+        quad(ground,point(l,-.32,s),point(r,-.32,s),point(r2,-.32,s+4),
+             point(l2,-.32,s+4),0x796958 if s<680 else 0x817766,10)
     # Close the raised formation to the surrounding flat terrain.
     for edge,edge2,dx in [(l,l2,-1.6),(r,r2,1.6)]:
         toe=list(point(edge+dx,0,s))
@@ -378,26 +445,46 @@ for s in range(-40,5680,4):
             beam(cx,3.95,s,1.1,8.7,s+1.25,0x99998f)
         beam((left+right)/2,8.49,s,right-left+1.1,.58,s+1.25,0x77828b)
     for x in active(s):
-        if x==up and 1412<=s<2480:
+        if flyover and x==up and 1412<=s<2480:
+            jo_bridge.deck(beam,lambda t:lateral(up,t),lambda t:elevation(up,t),s)
+        elif x==up and 1412<=s<2480:
             along(x,-.77,s,4.15,.92,s+4,0x818789)
             for side in (-1,1):
                 along(x,.09,s,.16,1.48,s+4,0x657e8b,2*side)
             h=elevation(x,s)
+            if bridges_a2 and h>1.4:
+                m46_bridges.trim(beam,lateral(x,s),h,s,lateral(x,s+4),elevation(x,s+4))
             if s%24==0 and h>1.4 and not 1880<s<2050:
-                beam(lateral(x,s),(h-1.6)/2,s,1.7,h-.8,s+1.5,0x92928b)
+                if branch_detail: m46_bridges.pier(beam,lateral(x,s),s,h-1.23)
+                else: beam(lateral(x,s),(h-1.6)/2,s,1.7,h-.8,s+1.5,0x92928b)
         path=bed_path(x)
-        track.bed(path,s,s+4)
+        start_bytes=len(ground)
+        road_mesh=m46_bridges.normal_track(track,path) if branch_detail and x in negishi and s>=1100 else track
+        road_mesh.bed(path,s,s+4)
+        if a3 and x in (roads[2],roads[7]) and 5320<=s<5348:
+            seam.extend(ground[start_bytes:])
         for t in (s,s+2):
-            track.rails(path,t,t+2)
+            start_bytes=len(ground)
+            road_mesh.rails(path,t,t+2)
+            if a3 and x in (roads[2],roads[7]) and 5320<=t<5350:
+                seam.extend(ground[start_bytes:])
     for y,w,h,color in [(.26,.13,1.41,0x9b9e9b),(1,.18,.08,0xdddcd7)]:
         beam(boundary(s)-3.1,y,s,w,h,s+4,color,ex=boundary(s+4)-3.1)
         along(active(s)[-1],y,s,w,h,s+4,color,3.1)
 for s in np.arange(-38,5678,.625):
     for road in active(s):
-        track.sleeper(bed_path(road),s)
+        start_bytes=len(ground)
+        path=bed_path(road)
+        if branch_detail and road in negishi and s>=1100:
+            m46_bridges.normal_track(track,path).sleeper(path,s)
+        else: track.sleeper(path,s)
+        if a3 and road in (roads[2],roads[7]) and 5320<=s<5349.8:
+            seam.extend(ground[start_bytes:])
+if a3:
+    (out.parent/'seam.bin').write_bytes(seam)
 from m3_catenary import supports,limit,contact
 from m3_overhead import Overhead, STEEL, COPPER
-overhead=Overhead(point,lambda *args:quad(casters,*args),beam,columns)
+overhead=(m46_wire.Supports if wire else Overhead)(point,lambda *args:quad(casters,*args),beam,columns)
 def joint(r,s,index):
     return lateral(r,s)+contact(index,r,s),5.36+elevation(r,s),s
 
@@ -424,21 +511,45 @@ def wire_span(r,s,b,index):
             quad(casters,p-[.006,0,0],p+[.006,0,0],q+[.006,0,0],q-[.006,0,0],0x484842,STEEL)
         prev=q
 
-poles=supports(line,offsets,profile,lift,corrected)
+# Retain the original contact stations and stagger on the gentler ramps.
+span_lift=lift*10/JO_HEIGHT if wire else lift
+poles=supports(line,offsets,profile,span_lift,corrected)
 print('CHECK overhead spans',len(poles)-1,min(np.diff(poles)),max(np.diff(poles)))
 for index,(s,b) in enumerate(zip(poles,poles[1:])):
     left,right=boundary(s)-2.7,lateral(active(s)[-1],s)+2.7
     under_station=5190<=s<=5248
-    if not under_station:
+    hung=wire and (1112<=s<=1224 or 1872<=s<=2084)
+    if hung:
+        if s<1300:
+            # The Negishi pair has already left the formation at the north end.
+            edge=lateral(roads[7],s)+2.64 if s>=1190 else right
+            overhead.below(s,left,edge,branch(s),m46_wire.LINK_HEIGHT,1.26)
+            if s>=1190:
+                near=lateral(negishi[0],s)-2.85
+                for x in (near,right): overhead.mast(x,s)
+                overhead.portal(near,right,s)
+        else:
+            overhead.below(s,left,right,lateral(up,s),elevation(up,s),1.23)
+    elif wire and (480<=s<1112 or 1410<=s<2480):
+        overhead.split(s,left,right,branch(s) if s<1112 else lateral(up,s))
+    elif not under_station and not (structure and framing.supports(
+            overhead,s,left,right,[lateral(r,s) for r in active(s)])):
         for x in [left,right]:
-            overhead.mast(x,s)
+            if kasama and s in (732,820,1112,1150,1224,1256,1312):
+                field.lattice(overhead,x,s,-.4,8.6)
+            else: overhead.mast(x,s)
         # Leave a gap above climbing decks until the soffit clears the truss.
         if corrected and 1190<=s<1320:
             # Independent supports after the pair starts to fan out.
-            gap=(lateral(roads[7],s)+lateral(negishi[0],s))/2
+            if branch_detail:
+                gap=lateral(roads[7],s)+2.64
+                outer_pair=lateral(negishi[0],s)-2.85
+                assert outer_pair>gap
+                overhead.mast(outer_pair,s)
+            else: gap=(lateral(roads[7],s)+lateral(negishi[0],s))/2
             overhead.mast(gap,s)
             overhead.portal(left,gap,s)
-            overhead.portal(gap,right,s)
+            overhead.portal(outer_pair if branch_detail else gap,right,s)
         elif 480<=s<=850 or (1410<=s<2480 and elevation(up,s)<9.4):
             cx=branch(s) if s<900 else lateral(up,s)
             for x in (cx-2.35,cx+2.35):
@@ -448,13 +559,44 @@ for index,(s,b) in enumerate(zip(poles,poles[1:])):
         else:
             overhead.portal(left,right,s)
     if 1410<=s<2480:
-        overhead.mast(lateral(up,s)-1.9,s,elevation(up,s),6.7,.11)
-        along(up,6.38,s,2.2,.14,s+.18,0x777e7d,-.95)
+        if kasama:
+            pole=lateral(up,s)-1.9
+            if 1858<=s<=2040: field.lattice(overhead,pole,s,elevation(up,s),6.7)
+            else: overhead.mast(pole,s,elevation(up,s),6.7,.11)
+            field.arm(overhead,pole,elevation(up,s),s,joint(up,s,index)[0])
+        else: overhead.mast(lateral(up,s)-1.9,s,elevation(up,s),6.7,.11)
+        if flyover:
+            along(up,6.38,s,2.38,.086,s+.10,0x727f83,-.85)
+            along(up,.92,s,.24,.19,s+.30,0xc7c9bd,-1.9)
+            along(up,1.38,s,.25,.11,s+.30,0x586467,-1.9)
+        else:
+            along(up,6.38,s,2.2,.14,s+.18,0x777e7d,-.95)
     for r in active(s):
-        if r==yard:continue
+        if r==yard and not entry_a2:continue
         top=6.38 if r==up and 1410<=s<2480 else (7.4 if under_station else 7.2)
+        if hung and not (s>=1872 and r==up) and not (1190<=s<=1224 and r in negishi): top=6.71
         overhead.suspension(*joint(r,s,index),1 if index%2 else -1,top+elevation(r,s))
-        wire_span(r,s,min(b,limit(r)),index)
+        if top==7.2 and ((kasama and 480<=s<=1386) or (flyover and 1410<=s<2480 and r!=up)):
+            field.drop(overhead,joint(r,s,index)[0],s,1 if index%2 else -1)
+        wire_span(r,s,min(b,4888 if r==yard else limit(r)),index)
+if entry_a2:
+    first=next(i for i,s in enumerate(poles) if yard in active(s))
+    wire_span(yard,4580,poles[first],first-1)
+    # A mast cap fans to a single vertex. Emit one triangle per segment.
+    def terminal_face(a,b,c,d,col,kind):
+        if c==d:
+            emit(casters,(a,b,c),col,kind)
+        else:
+            quad(casters,a,b,c,d,col,kind)
+    terminal=Overhead(point,terminal_face,beam,columns)
+    last=next(i for i,p in enumerate(poles) if p>4888)
+    for t,index in ((4580,first-1),(4888,last)):
+        x=lateral(yard,t)
+        terminal.mast(x+2.55,t,-.4,7.18,.11)
+        beam(x+1.26,6.4,t,2.76,.11,t+.13,0x717c7b)
+        terminal.suspension(*joint(yard,t,index),1,6.4)
+    m46_entry.stairs(beam)
+    m46_entry.verge(beam,lateral,lambda t:active(t)[-1],poles)
 
 # PLATEAU data58 batches 387, 373, 17, 440. Open-sided roof replacements.
 def island(index,left,right):
@@ -466,10 +608,14 @@ def island(index,left,right):
         assert b-a>4 and abs(b-a-sample(widths,t))<.75,(index,t,b-a,sample(widths,t))
         return (a+b)/2,b-a
     cuts=set(range(start,end,2))|{end}
+    wells=totsuka.UP_WELLS if a3 and index==5 else station.wells
+    if a3 and index>=5:
+        t=totsuka.LIFTS[index]
+        cuts.update((5172,5190,t-.5,t+3))
     if m4 and index>=5:
-        for a,b,_ in station.wells: cuts.update((a,b))
+        for a,b,_ in wells: cuts.update((a,b))
     for s,finish in zip(sorted(cuts),sorted(cuts)[1:]):
-        well=next(((a,b) for a,b,_ in station.wells if a<=s<b),None) if m4 and index>=5 else None
+        well=next(((a,b) for a,b,_ in wells if a<=s<b),None) if m4 and index>=5 else None
         x,w=section(s)
         x2,w2=section(finish)
         def slab(y,h,color,margin=0):
@@ -489,9 +635,12 @@ def island(index,left,right):
             beam(x+side*(w/2-inset),y,s,sw,h,finish,col,
                  ex=x2+side*(w2/2-inset),kind=kind)
         if corrected:
-            slab(.20,1.26,0x655f56,-.46)
+            if structure:
+                framing.deck(beam,section,s,finish,not well and (s-start)%4==0)
+                if well: slab(.20,1.26,0x655f56,-1.35)
+            else: slab(.20,1.26,0x655f56,-.46)
             slab(.96,.26,0xaca9a3 if index<5 else 0x96918a)
-            if (s-start)%4==0:
+            if not structure and (s-start)%4==0:
                 for side in (-1,1):
                     beam(x+side*(w/2-.17),.26,s,.24,1.14,s+.32,0x827e75,kind=11)
         else:slab(.33,1.52,0xaca9a3 if index<5 else 0x96918a)
@@ -511,12 +660,22 @@ def island(index,left,right):
             y=4.78 if index<5 else 5.04
             opening=index>=5 and (5172<=s<=5191 or 5204<=s<=5209 or (not m4 and 5246<=s<=5265))
             if index>=5:
+                if a3: opening=totsuka.opening(index,s)
                 station_detail.canopy(beam,point,quad,casters,section,s,finish,opening)
             else:
                 slab(y,.18,0xc1c6c1,.2)
             for side in (-1,1):
                 if index<5:
                     stripe(side,0,y-.05,.14,.26,0x487a71)
+                elif structure:
+                    a,b=w/2-1.12,w2/2-1.12
+                    if not opening or min(a,b)>1.55:
+                        beam(x+side*a,4.71+.115*a,s,.14,.055,finish,0x606869,
+                             ex=x2+side*b,ey=4.71+.115*b)
+                        if (s-start)%4==0:
+                            beam(x+side*a,4.67+.115*a,s,.12,.03,finish,0xfffbe1,
+                                 ex=x2+side*b,ey=4.67+.115*b,kind=3)
+                    continue
                 elif not opening:
                     stripe(side,1.35,y-.08,.033,.37,0x797872)
                 if not opening:
@@ -525,10 +684,12 @@ def island(index,left,right):
                         stripe(side,1.35,y-.258,.13,.03,0xfffbe1,3)
                     stripe(side,.65,y-.16,.069,.074,0x777e80)
                     stripe(side,.77,y-.16,.047,.058,0x505759)
+            if a3 and index>=5 and any(t-.4<s<t+1.3 for t in (5192,5198 if index==5 else 5210,5228,5240)):continue
             if well or opening or (index>=5 and 5092<=s<=5102):
                 continue
             if (s-start)%8==0:
-                beam(x,y-.21,s,w,.24,s+.17,0x677476)
+                if structure: framing.frame(overhead,x,w,s,index<5)
+                if not structure or index<5: beam(x,y-.21,s,w,.24,s+.17,0x677476)
                 for dx in ([-1.3,1.3] if index<5 else [0]):
                     beam(x+dx,(y+.9)/2,s,.36,y-1.25,s+.36,0xe7e6db)
                     if index<5:
@@ -542,6 +703,7 @@ def island(index,left,right):
                         beam(x+dx,2.38,s-.11,.26,.42,s-.03,0xfac242)
                         beam(x+dx,2.38,s-.16,.15,.15,s-.11,0xc02c21)
                         beam(x+dx,2.67,s-.09,.22,.092,s-.03,0xdd4332,kind=9)
+                if structure: continue
                 for side in (-1,1):
                     beam(x+side*w*.31,y-.395,s,.065,.081,s+1.25,0x606669,ey=y-.14)
     if index>=5:
@@ -559,8 +721,8 @@ def island(index,left,right):
 
 south=[island(i,*(roads+negishi)[2*i:2*i+2]) for i in range(5)]
 if corrected:
-    correction.ofuna(beam,track,offsets,roads,negishi,south,m4)
-    correction.woods(land,point,vertex,ground,casters)
+    correction.ofuna(beam,track,offsets,roads,negishi,south,m4,structure=overhead if structure else None,a1=a2 or (m45 and "--a1" in sys.argv))
+    correction.woods(land,point,vertex,ground,casters,ring_a2)
 # Estimated switchwork, fixed route. Extra timbers only in the gap between roads.
 def link(path,start,end,parent,wired=True):
     for z in range(start,end,2):
@@ -572,6 +734,10 @@ def link(path,start,end,parent,wired=True):
         if abs(a-parent(z))>1:
             for j in range(3):
                 track.sleeper(section,z+j*2/3)
+        if a2 and wired and end<=480:
+            beam(a,6.25,z,.018,.018,z+2,0x464443,ex=b)
+            if (z-start)%6==0:
+                beam(a,5.805,z,.014,.89,z+.014,0x565354)
         if wired: beam(a,5.36,z,.025,.025,z+2,0x373736,ex=b)
 
 assert branch(322)==inner(322) and feeder(322)==outer(322)
@@ -598,6 +764,12 @@ def switch(path,stock,start,end):
         a=tip+j*toward
         b=a+toward
         side=sign*.567
+        if (a2 and end<=400) or (entry_a2 and 4772<=start<=5024):
+            beam(stock(a)+side-sign*.009*j,-.026,a,.012+.005*j,.05,b,
+                 0xb7b5ae,ex=stock(b)+side-sign*.009*(j+1),ew=.012+.005*(j+1),kind=15)
+            if j in (1,4,7):
+                beam(stock(a)+side,-.132,a,.38,.035,a+.16,0x564d44)
+            continue
         beam(stock(a)+side-sign*.009*j,-.023,a,.012+.005*j,.054,b,
              0xb7b5ae,ex=stock(b)+side-sign*.009*(j+1),kind=15)
     x=stock(blade)-sign*1.46
@@ -662,8 +834,8 @@ detail.service_strip(beam,point,emit,ground,boundary,120,4952,
                      [h.metre for h in signals]+list(poles))
 if m45:
     # Match the in-cab beacon distances on each driving path.
-    for road,sites in [(0,[39,340,1030,2490,2760,3790,4510,4975,5157,5375]),
-                       (up,[93,607,1030,2490,2760,3790,4510,4975,5375])]:
+    for road,sites in [(0,[39,340,1030,1575,2760,3790,4510,4975,5157,5375]),
+                       (up,[93,607,1030,1575,2760,3790,4510,4975,5375])]:
         for t in sorted({s-d for s in sites for d in (900,600,180,30) if s>d}):
             detail.transponder(along,road,t)
     detail.transponder(along,0,4750)
@@ -685,15 +857,28 @@ for z in (232,236.9):
 for x in (-31,45):
     beam(x,4,233,1.18,9,236,0xaaa9a1)
 # Totsuka paired islands, central bridge concourse and entrance stairs.
+if a3:
+    platform_start=(len(casters),len(ground))
 station_sections=[island(5,up,0),island(6,roads[2],roads[7])]
+if a3:
+    # Isolate the islands before route stitching. Include no running rails,
+    # approach signals or overpass geometry owned by the extension.
+    for k,stream in enumerate((casters,ground)):
+        (out.parent/f'island{k}.bin').write_bytes(stream[platform_start[k]:])
 from rail_passengers import waiting
 queues=[(5063,4),(5073,5),(5086,4),(5103,3),(5114,4),(5129,5),(5144,3),
         (5159,5),(5195,3),(5220,5),(5235,4),(5272,4),(5290,5),(5306,4),(5326,3)]
 waiting(point,emit,casters,station_sections[0],
         [(side,t+(1 if side<0 else 0),n) for t,n in queues for side in (-1,1)])
-for section in station_sections:
-    station_detail.access(beam,section,corrected,m4)
-    if m4:station.underground(beam,section)
+for index,section in enumerate(station_sections,5):
+    station_detail.access(beam,section,corrected,m4,totsuka.LIFTS[index] if a3 else 5206)
+    if m4:
+        wells=totsuka.UP_WELLS if a3 and index==5 else station.wells
+        station.underground(beam,section,wells)
+        if a3:
+            totsuka.fitout(beam,section,index,wells)
+            start,end,_=osm['islands'][index]
+            for t in (start-.16,end):totsuka.fascia(beam,section,t)
 beam(4,10,5190,68,5.2,5248,0xb2aaa1,kind=11)
 beam(4,12.8,5189,69,.46,5249,0xd0d2ce)
 for x in range(-28,37,3):
@@ -707,7 +892,10 @@ for t in range(5190,5248,4):
 for y,h,c in [(7.74,.49,0x987f5c),(8.1,.16,0xe7d9b9),(11.98,.66,0xdbd9ce)]:
     beam(4,y,5189.55,68,h,5190,c)
 for z in (5192,5210 if m4 else 5216,5228,5240):
-    for x in [31]+[section(z)[0] for section in station_sections]:beam(x,3.6,z,1.1,7.8,z+1.2,0x92928d)
+    beam(31,3.6,z,1.1,7.8,z+1.2,0x92928d)
+    for index,section in enumerate(station_sections,5):
+        t=5198 if a3 and index==5 and z==5210 else z
+        beam(section(t)[0],3.6,t,1.1,7.8,t+1.2,0x92928d)
 
 # Curved steel ribs of the pedestrian crossing.
 for z in (232,236.9):
@@ -729,15 +917,19 @@ for side in (-1,1):
     for i in range(30):
         z=216.5-2*i
         beam(7+side*38,5.98-i*.2,z,4,.42,z-2,0xa3aeb4,ey=5.78-i*.2)
+if a2:
+    import m46_exit
+    m46_exit.crossing(beam)
+    m46_exit.banks(land,line,quad,ground)
 from m3_bridges import build as build_bridges
 from m3_traffic import export as export_traffic
 clearance=np.array([point(x,0,t)[::2] for t in range(0,5501,2)
                     for x in [lateral(r,t) for r in active(t)]+([branch(t)] if 322<=t<1320 else [])])
-bridges=build_bridges(point,clearance,quad,casters)
+bridges=build_bridges(point,clearance,quad,casters,ring_a2,entry_a2)
 if not m45 and (m4 or not compare):export_traffic(out.with_name('OfunaTraffic.bin'),point,lateral,roads[2],freight[0],roads[7],negishi[1],bridges)
 # Flyover. Leave the through tracks clear below the blue steel spans.
 def level(t):
-    return 10.4*ease(t,480,932)
+    return (m46_wire.LINK_HEIGHT if wire else 10.4)*ease(t,480,932)
 for z in range(480,1320,4):
     a,b=level(z),level(z+4)
     x,x2=branch(z),branch(z+4)
@@ -746,18 +938,30 @@ for z in range(480,1320,4):
     span(0,5.36,.025,.025,0x383838)
     if z%40==0:
         overhead.mast(x-2,z,a,6.7,.105)
+        if kasama: field.arm(overhead,x-2,a,z,x)
         beam(x-1,a+6.38,z,2.3,.12,z+.15,0x737978,kind=STEEL)
         overhead.suspension(x,a+5.36,z,1,a+6.38)
     span(0,6.3,.02,.02,0x454240)
     beam(x,a+5.83,z,.015,.94,z+.015,0x494c4c,kind=STEEL)
     section=lambda t:(branch(t),level(t),0.)
+    road_mesh=m46_bridges.normal_track(track,section) if branch_detail and z>=1100 else track
     for j in range(6):
-        track.sleeper(section,z+j*2/3)
+        road_mesh.sleeper(section,z+j*2/3)
     for t in (z,z+2):
-        track.rails(section,t,t+2)
-    span(0,-.72,4.4,1.05,0x828989)
-    for side in (-1,1):
-        span(2*side,.38,.18,.92,0x39799e if a>5 else 0x77797b)
+        road_mesh.rails(section,t,t+2)
+    if bridges_a2:
+        road_mesh.bed(section,z,z+4)
+        span(0,-.78,4.4,.96,0x828989)
+        if a>1 and not kasama:
+            m46_bridges.trim(beam,x,a,z,x2,b)
+        if not branch_detail and z%20==0 and a>1 and z<=1120:
+            beam(x,a-1.34,z,2.56,.32,z+1.6,0x767977)
+    else:
+        span(0,-.72,4.4,1.05,0x828989)
+    if kasama: field.parapet(beam,x,x2,a,b,z)
+    else:
+        for side in (-1,1):
+            span(2*side,.38,.18,.92,0x39799e if a>5 else 0x77797b)
     if corrected and z in (1140,1172,1204,1236,1260,1280,1300,1316):
         support(x,a,z)
     if not corrected and z in (1140,1172,1204,1236,1268,1300):
@@ -766,11 +970,18 @@ for z in range(480,1320,4):
         for cx in (-24,right):
             beam(cx,4,z,1,9,z+1,0x959998)
         beam((right-24)/2,8.82,z,right+25,.7,z+1,0x447a9d)
-    if z%20==0 and a>1 and z<=1120:
-        beam(x,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
-if corrected:correction.divergence(track,beam,lateral,negishi,branch,overhead)
+    if kasama and 640<=z<=1120:
+        if z%20==0:
+            for t in (z,z+10):
+                field.bent(overhead,branch(t),t,level(t)-1.26)
+    elif z%20==0 and a>1 and z<=1120:
+        if branch_detail: m46_bridges.pier(beam,x,z,a-1.26)
+        else: beam(x,a/2-.6,z,1.45,a-.8,z+1.6,0x878882)
+if kasama: field.fork(track,overhead,lateral,negishi,branch,level(1320))
+elif corrected:correction.divergence(track,beam,lateral,negishi,branch,overhead,bridges_a2,branch_detail)
+if bridges_a2 and not kasama: m46_bridges.crossing(beam,lateral,negishi,branch)
 from m3_wayside import build as build_wayside
-build_wayside(beam,point,emit,casters,lateral,elevation,poles,corrected,m4,m45)
+build_wayside(beam,point,emit,casters,lateral,elevation,poles,corrected,m4,m45,a2,ring_a2,entry_a2)
 for x,y,s,w,h,end in columns:
     for t in np.linspace(s,end,5):
         tracks=[(lateral(r,max(-40,t)),elevation(r,max(-40,t))) for r in active(t)]

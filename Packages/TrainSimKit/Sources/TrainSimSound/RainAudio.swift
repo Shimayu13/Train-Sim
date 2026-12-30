@@ -42,6 +42,8 @@ private final class RainRender: @unchecked Sendable {
     private var left = RainChannel(seed:41)
     private var right = RainChannel(seed:107)
     private var gain: Float = 0
+    private var door = DoorVoice()
+    private var previousEvent: UInt64 = 0
     private var voice = RunningVoice()
     let mix: RunningMix?
     init(_ mix: RunningMix?) { self.mix = mix }
@@ -53,12 +55,19 @@ private final class RainRender: @unchecked Sendable {
             ? AVAudioTime.seconds(forHostTime:stamp.mHostTime)
             : stamp.mSampleTime/48000
         let frame = mix?.read() ?? RunningFrame(position:0,speed:0,step:0,series:0,rain:true)
+        let event = mix?.doorEvent.load(ordering:.relaxed) ?? 0
+        if event != previousEvent {
+            previousEvent = event
+            door.start(open: event & 1 != 0, model: DoorModel(rawValue: (event >> 2) & 3) ?? .e2333000)
+        }
         let increment = voice.block(frame,frames:Int(frames))
         for i in 0..<Int(frames) {
             let time = start + Double(i)/48000
             gain = frame.rain ? min(1,gain+0.0005) : max(0,gain-0.0005)
             _ = voice.sample(frame,increment:increment)
             var pair = voice.stereo
+            let sliding = door.sample()
+            pair += event & 2 != 0 ? SIMD2(sliding,0.48*sliding) : SIMD2(0.48*sliding,sliding)
             if gain > 0 {
                 pair.x += gain*left.sample(time:time,rate:48000)
                 pair.y += gain*right.sample(time:time,rate:48000)
@@ -72,6 +81,11 @@ private final class RainRender: @unchecked Sendable {
 
 @MainActor public final class RainAudio {
     private let mix = RunningMix()
+    private var sequence: UInt64 = 0
+    public func playDoor(open: Bool, left: Bool, model: DoorModel = .e2333000) {
+        sequence &+= 16
+        mix.doorEvent.store(sequence | (model.rawValue << 2) | (left ? 2 : 0) | (open ? 1 : 0), ordering:.relaxed)
+    }
     public func update(meters:Double,speed:Double,step:Int,series:Int,rain:Bool, effort:Double? = nil, branch:Bool = false, enabled:Bool = true, passing:SIMD2<Float> = .zero, curvature:Float = 0) {
         mix.set(meters:meters,speed:speed,step:step,series:series,rain:rain,effort:effort,branch:branch,enabled:enabled,passing:passing,curvature:curvature)
     }
